@@ -7,8 +7,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.openaev.database.model.*;
+import io.openaev.expectation.ExpectationPropertiesConfig;
 import io.openaev.helper.InjectModelHelper;
 import io.openaev.injector_contract.fields.ContractFieldType;
 import io.openaev.injector_contract.outputs.InjectorContractContentOutputElement;
@@ -26,6 +28,7 @@ import org.springframework.stereotype.Component;
 public class InjectorContractContentUtils {
 
   private final ObjectMapper mapper;
+  private final ExpectationPropertiesConfig expectationPropertiesConfig;
 
   public static final String OUTPUTS = "outputs";
   public static final String FIELDS = "fields";
@@ -196,6 +199,50 @@ public class InjectorContractContentUtils {
     return List.of();
   }
 
+  public void resetExpirationTimesInContractContent(InjectorContract contract) {
+    ObjectNode convertedContent = contract.getConvertedContent();
+    if (convertedContent == null
+        || !convertedContent.has(FIELDS)
+        || !convertedContent.get(FIELDS).isArray()) {
+      return;
+    }
+
+    for (JsonNode field : convertedContent.get(FIELDS)) {
+      String key = field.get(CONTRACT_ELEMENT_CONTENT_KEY).asText();
+      if (CONTRACT_ELEMENT_CONTENT_KEY_EXPECTATIONS.equals(key)) {
+        JsonNode available = field.get(AVAILABLE_EXPECTATIONS);
+        if (available != null && available.isArray()) {
+          StreamSupport.stream(available.spliterator(), false)
+              .filter(
+                  exp ->
+                      exp.has(IS_PREDEFINED_EXPECTATION)
+                          && exp.get(IS_PREDEFINED_EXPECTATION).asBoolean())
+              .forEach(exp -> overrideExpirationTimes(exp));
+        }
+      }
+    }
+  }
+
+  private JsonNode overrideExpirationTimes(JsonNode exp) {
+    if (exp.isObject()) {
+      ObjectNode objExp = (ObjectNode) exp;
+      JsonNode expTypeNode = objExp.get(CONTRACT_ELEMENT_CONTENT_KEY_EXPECTATIONS_TYPE);
+      if (!(expTypeNode instanceof NullNode)) {
+        String expTypeString = expTypeNode.asText();
+        try {
+          BaseInjectExpectation.EXPECTATION_TYPE expType =
+              BaseInjectExpectation.EXPECTATION_TYPE.valueOf(expTypeString);
+          objExp.put(
+              CONTRACT_ELEMENT_CONTENT_KEY_EXPECTATIONS_EXPIRATION_TIME,
+              expectationPropertiesConfig.getExpirationTimeByType(expType));
+        } catch (IllegalArgumentException e) {
+          log.debug("Expectation type '{}' is not valid", expTypeString, e);
+        }
+      }
+    }
+    return exp;
+  }
+
   public BaseInjectExpectation.EXPECTATION_TYPE[] getPredefinedExpectations(
       InjectorContract injectorContract) {
     return getPredefinedExpectationNodes(injectorContract).stream()
@@ -337,6 +384,105 @@ public class InjectorContractContentUtils {
       return new LinkedHashMap<>();
     }
     return fields;
+  }
+
+  /** The keys of the contract's fields of the given type, in contract order. */
+  public List<String> fieldKeysOfType(InjectorContract injectorContract, ContractFieldType type) {
+    List<String> keys = new ArrayList<>();
+    fields(injectorContract)
+        .forEach(
+            (key, field) -> {
+              if (type.label.equals(field.path(CONTRACT_ELEMENT_CONTENT_TYPE).asText())) {
+                keys.add(key);
+              }
+            });
+    return keys;
+  }
+
+  /**
+   * Stores the value of each single choice field (a select or a choice of cardinality 1) as a
+   * scalar: the contract carries every default as a list, so a client that copies the default as it
+   * is writes {@code ["plain-text"]} where the executors read {@code "plain-text"}. A one-element
+   * array is replaced by its element in place; an empty or longer array and any other field are
+   * left as they are.
+   */
+  public void unwrapSingleChoiceValues(InjectorContract injectorContract, ObjectNode content) {
+    if (content == null) {
+      return;
+    }
+    fields(injectorContract)
+        .forEach(
+            (key, field) -> {
+              String type = field.path(CONTRACT_ELEMENT_CONTENT_TYPE).asText();
+              String cardinality = field.path(CONTRACT_ELEMENT_CONTENT_CARDINALITY).asText();
+              boolean singleChoice =
+                  (ContractFieldType.Select.label.equals(type)
+                          || ContractFieldType.Choice.label.equals(type))
+                      && !MULTIPLE.equals(cardinality);
+              JsonNode value = content.get(key);
+              if (singleChoice
+                  && value != null
+                  && value.isArray()
+                  && value.size() == 1
+                  && value.get(0).isValueNode()) {
+                content.set(key, value.get(0));
+              }
+            });
+  }
+
+  /**
+   * The ids an inject content holds under a field key: one id for a cardinality 1 field, the list
+   * for a cardinality n one; blank values are left out.
+   */
+  public static List<String> idsOf(JsonNode content, String key) {
+    List<String> ids = new ArrayList<>();
+    if (content == null) {
+      return ids;
+    }
+    JsonNode value = content.get(key);
+    if (value == null || value.isNull()) {
+      return ids;
+    }
+    if (value.isArray()) {
+      value.forEach(
+          item -> {
+            if (item.isTextual() && !item.asText().isBlank()) {
+              ids.add(item.asText());
+            }
+          });
+    } else if (value.isTextual() && !value.asText().isBlank()) {
+      ids.add(value.asText());
+    }
+    return ids;
+  }
+
+  /**
+   * Rewrites the reference fields of an imported inject content in place: a tags field keeps the
+   * ids of the imported tags, given by importedTagId (an id with no imported tag is dropped), and
+   * an asset group reference field is cleared, since asset groups are not part of the export and an
+   * id of another platform names nothing here; the form's required rule then asks for it again.
+   */
+  public void remapImportedReferenceFields(
+      InjectorContract injectorContract,
+      ObjectNode content,
+      Function<String, Optional<String>> importedTagId) {
+    if (content == null) {
+      return;
+    }
+    for (String key : fieldKeysOfType(injectorContract, ContractFieldType.Tags)) {
+      if (!content.has(key)) {
+        continue;
+      }
+      ArrayNode remapped = mapper.createArrayNode();
+      idsOf(content, key).stream()
+          .map(importedTagId)
+          .flatMap(Optional::stream)
+          .forEach(remapped::add);
+      content.set(key, remapped);
+    }
+    for (String key : fieldKeysOfType(injectorContract, ContractFieldType.AssetGroupReference)) {
+      content.remove(key);
+    }
   }
 
   /**

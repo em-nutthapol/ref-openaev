@@ -4,7 +4,6 @@ import static io.openaev.helper.StreamHelper.fromIterable;
 import static org.springframework.util.StringUtils.hasText;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import io.openaev.context.TenantContext;
 import io.openaev.context.TxCtx;
 import io.openaev.database.model.*;
 import io.openaev.database.repository.AssetRepository;
@@ -19,6 +18,7 @@ import io.openaev.rest.finding.form.FindingSummaryOutput;
 import io.openaev.rest.inject.service.ContractOutputContext;
 import io.openaev.rest.inject.service.ExecutionProcessingContext;
 import io.openaev.service.finding.FindingRecordingService;
+import io.openaev.utils.TxCtxScopeUtils;
 import io.openaev.utils.mapper.FindingMapper;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.constraints.NotNull;
@@ -47,7 +47,6 @@ public class FindingService {
   private final AssetRepository assetRepository;
   private final TeamRepository teamRepository;
   private final UserRepository userRepository;
-  private final AssetGroupMembershipResolver assetGroupMembershipResolver;
 
   // -- CRUD --
 
@@ -60,20 +59,21 @@ public class FindingService {
     return fromIterable(this.findingRepository.findAll());
   }
 
-  public Finding finding(@NotNull final String id) {
+  /** Loads a finding inside the request's tenant scope. Throws if not found there. */
+  public Finding finding(@NotNull final TxCtx ctx, @NotNull final String id) {
     return this.findingRepository
-        .findByIdAndTenantId(id, TenantContext.getCurrentTenant())
+        .findByIdAndTenantIdIn(id, TxCtxScopeUtils.tenantIdsFromHTTPCtx(ctx))
         .orElseThrow(() -> new EntityNotFoundException("Finding not found with id: " + id));
   }
 
   /**
    * Resolves the group-wide data backing the summary of a finding - the group being every
-   * occurrence sharing its (type, value) in the tenant - and delegates the assembly of the output
-   * to the mapper.
+   * occurrence sharing its (type, value) in the tenant of the finding - and delegates the assembly
+   * of the output to the mapper.
    */
-  public FindingSummaryOutput findingSummary(@NotNull final String id) {
-    Finding finding = finding(id);
-    String tenantId = TenantContext.getCurrentTenant();
+  public FindingSummaryOutput findingSummary(@NotNull final TxCtx ctx, @NotNull final String id) {
+    Finding finding = finding(ctx, id);
+    String tenantId = finding.getTenant().getId();
     ContractOutputType type = finding.getType();
     String displayValue = finding.getValueDisplay();
 
@@ -84,24 +84,9 @@ public class FindingService {
         new FindingMapper.FindingImpactCounts(
             this.findingRepository.countDistinctAssets(type, displayValue, tenantId),
             this.findingRepository.countDistinctTeams(type, displayValue, tenantId),
-            this.findingRepository.countDistinctUsers(type, displayValue, tenantId),
-            countDistinctAssetGroups(type, displayValue, tenantId));
+            this.findingRepository.countDistinctUsers(type, displayValue, tenantId));
 
     return this.findingMapper.toFindingSummaryOutput(finding, seen, counts);
-  }
-
-  /**
-   * The asset groups of the whole (type, value) group: those that contain one of its assets,
-   * statically or through their dynamic filter. Never the groups its injects targeted.
-   */
-  private long countDistinctAssetGroups(
-      ContractOutputType type, String displayValue, String tenantId) {
-    List<String> assetIds =
-        this.findingRepository.findDistinctAssetIds(type, displayValue, tenantId);
-    return this.assetGroupMembershipResolver.assetGroupIdsByAssetId(assetIds).values().stream()
-        .flatMap(Set::stream)
-        .distinct()
-        .count();
   }
 
   /**

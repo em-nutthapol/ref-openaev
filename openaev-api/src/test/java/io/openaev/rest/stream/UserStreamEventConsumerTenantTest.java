@@ -25,9 +25,10 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.openaev.ProductionTablesIntegrationTest;
+import io.openaev.IntegrationTest;
 import io.openaev.api.users.dto.UserInput;
 import io.openaev.config.DefaultOpenAEVPrincipal;
+import io.openaev.config.ExpectsEmptyScopeReads;
 import io.openaev.context.TenantContext;
 import io.openaev.database.audit.BaseEvent;
 import io.openaev.database.audit.ModelBaseListener;
@@ -122,7 +123,7 @@ import reactor.core.Disposable;
 @RecordApplicationEvents
 @WithMockUser(isAdmin = true)
 @DisplayName("A user event carries the links of the consumer's tenant")
-public class UserStreamEventConsumerTenantTest extends ProductionTablesIntegrationTest {
+public class UserStreamEventConsumerTenantTest extends IntegrationTest {
 
   private static final String TENANT_HEADER = "X-Tenant-Ids";
   private static final String PLATFORM_USER_URI = "/api/platform-users";
@@ -142,6 +143,7 @@ public class UserStreamEventConsumerTenantTest extends ProductionTablesIntegrati
   @Autowired private UserRepository userRepository;
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private AttackPathAccessControl attackPathAccessControl;
+  @Autowired private PermissionService permissionService;
   @MockitoBean private EnterpriseEditionService enterpriseEditionService;
 
   private JdbcTemplate jdbc;
@@ -539,9 +541,14 @@ public class UserStreamEventConsumerTenantTest extends ProductionTablesIntegrati
     grants.add(id);
   }
 
-  private static PermissionService permissionsGrantingEverything() {
+  /** Grants every check, and reads the consumer's rights in its tenant as the real service does. */
+  private PermissionService permissionsGrantingEverything() {
     PermissionService permissions = mock(PermissionService.class);
     when(permissions.hasPermissionInTenant(any(), any(), any(), any(), any())).thenReturn(true);
+    when(permissions.inTenant(any(), any()))
+        .thenAnswer(
+            invocation ->
+                permissionService.inTenant(invocation.getArgument(0), invocation.getArgument(1)));
     return permissions;
   }
 
@@ -557,9 +564,9 @@ public class UserStreamEventConsumerTenantTest extends ProductionTablesIntegrati
       Disposable subscription) {}
 
   /**
-   * Subscribes the way a client does: the tenant and the principal are the ones of the subscribing
-   * thread. The default tenant is the fallback of a thread with no tenant, as for {@code
-   * /api/stream}.
+   * Subscribes the way a client does: the principal is the one of the subscribing thread, the
+   * tenant the one the stream API names, the default tenant for {@code /api/stream}. The thread
+   * carries no ambient tenant.
    */
   private Consumer subscribe(String name, String tenantId, User user) {
     List<JsonNode> received = new CopyOnWriteArrayList<>();
@@ -572,13 +579,13 @@ public class UserStreamEventConsumerTenantTest extends ProductionTablesIntegrati
                 null,
                 List.of()));
     TenantContext.clearCurrentTenant();
-    if (!Tenant.DEFAULT_TENANT_UUID.equals(tenantId)) {
-      TenantContext.setCurrentTenant(tenantId);
-    }
+    assertFalse(
+        TenantContext.hasCurrentTenant(),
+        "The subscription starts with no ambient tenant: the stream API names the tenant");
     try {
       Disposable subscription =
           stream
-              .makeDataFlux(name + "-" + UUID.randomUUID())
+              .makeDataFlux(name + "-" + UUID.randomUUID(), tenantId)
               .subscribe(
                   sent -> {
                     @SuppressWarnings("unchecked")
@@ -1548,6 +1555,7 @@ public class UserStreamEventConsumerTenantTest extends ProductionTablesIntegrati
   @DisplayName("User updated from the platform by an operator who belongs to no tenant")
   class UpdatedFromThePlatformByAnOperatorOfNoTenant {
 
+    @ExpectsEmptyScopeReads("an operator of no tenant has no scope to read its associations under")
     @Test
     @DisplayName(
         "The event is attributed to no tenant: the consumers of every tenant receive the user with the groups, capabilities and flags left out")

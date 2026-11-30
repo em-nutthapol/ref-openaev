@@ -20,7 +20,6 @@ import io.openaev.aop.audit_log.AuditEventOrigin;
 import io.openaev.aop.audit_log.AuditEventScope;
 import io.openaev.aop.audit_log.AuditLogger;
 import io.openaev.collectors.expectations_expiration_manager.config.ExpectationsExpirationManagerConfig;
-import io.openaev.context.TenantContext;
 import io.openaev.database.model.*;
 import io.openaev.database.repository.InjectExpectationRepository;
 import io.openaev.database.repository.SecurityPlatformRepository;
@@ -241,18 +240,19 @@ public class InjectExpectationService {
   }
 
   /**
-   * Retrieves all inject expectations for a given inject ID, scoped to the current tenant.
+   * Retrieves the technical expectations of an inject, in the tenant of the inject.
    *
    * <p>Pre-loads agent / asset / assetGroup relations of technical expectations via a JOIN FETCH
    * JPQL query before issuing the native query, so the Hibernate session cache serves already
    * hydrated instances and avoids N+1 lazy loads when callers access those relations.
    *
    * @param injectId the inject ID
+   * @param tenantId the tenant of the inject
    * @return the list of expectations for the inject
    */
   @Transactional(readOnly = true)
-  public List<BaseInjectExpectation> findAllByInjectId(@NotBlank final String injectId) {
-    String tenantId = TenantContext.getCurrentTenant();
+  public List<BaseInjectExpectation> findAllByInjectId(
+      @NotBlank final String injectId, @NotBlank final String tenantId) {
     return this.injectExpectationRepository.findTechnicalByInjectIdWithRelations(
         injectId, tenantId);
   }
@@ -338,6 +338,37 @@ public class InjectExpectationService {
         .forEach(concluded::add);
     concluded.forEach(expectation -> logAutomaticExpectationResult(expectation, collector));
     return concluded.size();
+  }
+
+  /**
+   * Re-scores the vulnerability expectations of an inject closed as untested at their expiration
+   * (see {@code VulnerabilityBehavior#expireLeaves}) once a proof that the test completed arrives
+   * late (a SUCCESS execution trace, called from the trace-ingestion path): an untested leaf is
+   * never final. A leaf whose proof is still missing keeps its untested line; a finding already
+   * settles its leaf by itself (the collector path).
+   *
+   * @param injectId the inject that received a new execution trace
+   * @return the number of expectations re-scored (leaves and parents)
+   */
+  public int rescoreUntestedVulnerabilityLeaves(@NotNull final String injectId) {
+    List<BaseInjectExpectation> untested =
+        injectExpectationRepository.findUntestedLeavesByInjectId(injectId).stream()
+            .filter(e -> BaseInjectExpectation.EXPECTATION_TYPE.VULNERABILITY.equals(e.getType()))
+            .toList();
+    if (untested.isEmpty()) {
+      return 0;
+    }
+    Collector collector =
+        this.collectorService.collector(ExpectationsExpirationManagerConfig.COLLECTOR_ID);
+    UpdatedExpectations updated =
+        updateLeavesThenRecomputeParents(
+            untested,
+            (behavior, expectationsOfBehavior) ->
+                behavior.expireLeaves(expectationsOfBehavior, collector));
+    List<BaseInjectExpectation> rescored =
+        updated.updatedLeaves().stream().filter(e -> e.getScore() != null).toList();
+    rescored.forEach(expectation -> logAutomaticExpectationResult(expectation, collector));
+    return rescored.size();
   }
 
   /**
@@ -1339,6 +1370,7 @@ public class InjectExpectationService {
       // asset — the global verdict IS this asset's verdict.
       expectations.forEach(
           expectation -> applyVulnerabilityVerdict(expectation, anyVulnerable, securityPlatform));
+      stampVulnerabilityManagerRun(inject, securityPlatform);
       return;
     }
 
@@ -1362,6 +1394,24 @@ public class InjectExpectationService {
 
     for (VulnerabilityInjectExpectation expectation : assetExpectations) {
       applyVulnerabilityVerdict(expectation, isAssetVulnerable.test(expectation), securityPlatform);
+    }
+    stampVulnerabilityManagerRun(inject, securityPlatform);
+  }
+
+  /**
+   * Heartbeat of the built-in Expectations Vulnerability Manager collector: it has no scheduled job
+   * and runs only when an output is matched, so each batch of verdicts it writes stamps its last
+   * execution once (never once per expectation). Verdicts attributed to an injector's security
+   * platform are not its runs and leave it untouched.
+   *
+   * @param inject the inject whose output was matched
+   * @param securityPlatform the injector's security platform, when one is declared
+   */
+  private void stampVulnerabilityManagerRun(
+      Inject inject, Optional<SecurityPlatform> securityPlatform) {
+    if (securityPlatform.isEmpty()) {
+      collectorService.updateLastExecution(
+          EXPECTATIONS_VULNERABILITY_COLLECTOR_ID, inject.getTenant().getId());
     }
   }
 

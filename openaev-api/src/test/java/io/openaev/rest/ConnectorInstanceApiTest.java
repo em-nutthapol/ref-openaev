@@ -63,7 +63,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -71,7 +70,6 @@ import org.springframework.transaction.annotation.Transactional;
 @TestInstance(PER_CLASS)
 @Transactional
 @WithMockUser(isAdmin = true)
-@TestPropertySource(properties = "openaev.tenant.active-tables=connector_instances")
 @DisplayName("Connector Instance API Integration Tests")
 public class ConnectorInstanceApiTest extends IntegrationTest {
 
@@ -842,6 +840,29 @@ public class ConnectorInstanceApiTest extends IntegrationTest {
     assertThatJson(response).inPath("$.connector_instance_started_at").isPresent();
     assertThatJson(response).inPath("$.connector_instance_restart_count").isEqualTo(3);
     assertThatJson(response).inPath("$.connector_instance_is_in_reboot_loop").isEqualTo(true);
+    // No digest reported yet: the field is absent, not null
+    assertThatJson(response).inPath("$.connector_instance_image_digest").isAbsent();
+  }
+
+  @Test
+  @DisplayName("Given a reported image digest should expose it in the connector instance read")
+  void givenReportedImageDigest_shouldExposeItInTheRead() throws Exception {
+    CatalogConnector catalogConnector = getCatalogConnector();
+    ConnectorInstancePersisted instance = getConnectorInstance(catalogConnector, new HashSet<>());
+    String digest = "sha256:" + "b".repeat(64);
+    instance.setImageDigest(digest);
+    connectorInstanceRepository.save(instance);
+    String response =
+        mvc.perform(
+                get(CONNECTOR_INSTANCE_URI + "/" + instance.getId())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .with(csrf()))
+            .andExpect(status().is2xxSuccessful())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    assertThatJson(response).inPath("$.connector_instance_image_digest").isEqualTo(digest);
   }
 
   @Test
@@ -1317,11 +1338,8 @@ public class ConnectorInstanceApiTest extends IntegrationTest {
         .containsExactlyInAnyOrderElementsOf(List.of("log 3"));
   }
 
-  // The test classpath's application.properties ships an empty
-  // openaev.tenant.active-tables, so IntegrationTest-based API tests never exercise the v2
-  // inspector's rewrite by default. Activate connector_instances explicitly here so the
-  // Tenant Isolation nested tests' cross-tenant assertions actually go through
-  // TenantStatementInspector instead of silently passing on an unscoped read.
+  // connector_instances is gated like every tenant table, so the cross-tenant assertions below
+  // go through TenantStatementInspector.
   @Nested
   @DisplayName("Tenant Isolation")
   @WithMockUser

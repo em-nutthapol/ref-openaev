@@ -13,7 +13,6 @@ import io.openaev.database.model.MarkingDefinition;
 import io.openaev.opencti.client.OpenCTIClient;
 import io.openaev.opencti.client.mutations.Mutation;
 import io.openaev.opencti.client.mutations.Ping;
-import io.openaev.opencti.client.mutations.QueryTypeFields;
 import io.openaev.opencti.client.mutations.RegisterConnector;
 import io.openaev.opencti.config.OpenCTIConfig;
 import io.openaev.opencti.connectors.ConnectorBase;
@@ -68,7 +67,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
  */
 @TestPropertySource(
     properties = {
-      "openaev.tenant.active-tables=marking_definitions",
       "openaev.xtm.opencti."
           + OpenCTIConnectorPrivilegeScopeTest.CONNECTOR_TENANT_ID
           + ".enable=true",
@@ -135,8 +133,6 @@ class OpenCTIConnectorPrivilegeScopeTest extends IntegrationTest {
         CONNECTOR_TENANT_ID,
         "connector-scope-" + CONNECTOR_TENANT_ID);
 
-    when(openCTIClient.execute(any(), any(), any(QueryTypeFields.class)))
-        .thenReturn(ResponseFixture.getSchemaResponseWithJwks());
     when(openCTIClient.execute(any(), any(), any(RegisterConnector.class)))
         .thenReturn(ResponseFixture.getOkResponse());
     when(openCTIClient.execute(any(), any(), any(Ping.class)))

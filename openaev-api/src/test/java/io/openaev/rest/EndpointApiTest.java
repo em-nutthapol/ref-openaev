@@ -20,7 +20,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import io.openaev.IntegrationTest;
 import io.openaev.architecture.CoversTenantIsolation;
-import io.openaev.config.ProductionActiveTables;
 import io.openaev.config.cache.MarkingClearanceCacheManager;
 import io.openaev.context.TenantContext;
 import io.openaev.database.model.*;
@@ -73,8 +72,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.test.web.servlet.MockMvc;
@@ -83,16 +80,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 @TestInstance(PER_CLASS)
 @Transactional
-// The context arms the production list, executors included, so the AgentExecutorJoin nested test
+// The statement inspector gates the executors table, so the AgentExecutorJoin nested test
 // exercises the eager agent-to-executor join with the rewrite production applies.
 @CoversTenantIsolation("asset_agent_jobs")
 class EndpointApiTest extends IntegrationTest {
-
-  @DynamicPropertySource
-  static void activeTables(DynamicPropertyRegistry registry) {
-    registry.add(
-        "openaev.tenant.active-tables", () -> String.join(",", ProductionActiveTables.names()));
-  }
 
   @Autowired private MockMvc mvc;
   @Autowired private TagRepository tagRepository;
@@ -706,15 +697,8 @@ class EndpointApiTest extends IntegrationTest {
   }
 
   /**
-   * These assert v2 isolation, which only exists when the table is in {@code
-   * openaev.tenant.active-tables}. The test profile declares none, so the activation lives on the
-   * OUTER class: putting {@code @TestPropertySource} here instead builds a second Spring context
-   * where the mock user provisioned into the parent's {@code TestUserHolder} is missing, and every
-   * test dies on "The given id must not be null" before reaching its assertion.
-   *
-   * <p>Before the activation these rode on the v1 {@code @Filter}. Removing it turned exactly one
-   * of the four red; the other three stayed green while isolating nothing, which is the reason the
-   * outer annotation is not optional.
+   * These assert v2 isolation: {@code assets} is gated like every tenant table, so each
+   * cross-tenant read and write goes through the statement inspector.
    */
   @Nested
   @DisplayName("Tenant Isolation")
@@ -1629,6 +1613,216 @@ class EndpointApiTest extends IntegrationTest {
       // Assert
       List<String> ids = JsonPath.read(response, "$.content[*].asset_id");
       assertThat(ids).contains(marked.getId()).doesNotContain(unmarked.getId());
+    }
+  }
+
+  @Nested
+  @DisplayName("POST /api/endpoints/search - end of life filter and sort")
+  @WithMockUser(isAdmin = true)
+  class EndOfLifeFilter {
+
+    private static final String PREFIX = "eol-filter-";
+
+    private Endpoint persistEndpoint(String name, boolean endOfLife) {
+      Endpoint endpoint = createEndpoint(PREFIX + name);
+      endpoint.setEoL(endOfLife);
+      return endpointRepository.save(endpoint);
+    }
+
+    private Filters.FilterGroup eolFilter(String value) {
+      Filters.Filter filter = new Filters.Filter();
+      filter.setKey("endpoint_is_eol");
+      filter.setOperator(Filters.FilterOperator.eq);
+      filter.setMode(Filters.FilterMode.or);
+      filter.setValues(new ArrayList<>(List.of(value)));
+      Filters.FilterGroup group = new Filters.FilterGroup();
+      group.setMode(Filters.FilterMode.and);
+      group.setFilters(new ArrayList<>(List.of(filter)));
+      return group;
+    }
+
+    private String search(SearchPaginationInput input) throws Exception {
+      return mvc.perform(
+              post(ENDPOINT_URI + "/search")
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(asJsonString(input))
+                  .accept(MediaType.APPLICATION_JSON)
+                  .with(csrf()))
+          .andExpect(status().isOk())
+          .andReturn()
+          .getResponse()
+          .getContentAsString();
+    }
+
+    @Test
+    @DisplayName("given_eqTrue_should_returnOnlyEndOfLifeEndpointsAndTheirTotal")
+    void given_eqTrue_should_returnOnlyEndOfLifeEndpointsAndTheirTotal() throws Exception {
+      // Arrange
+      Endpoint eol = persistEndpoint("eol", true);
+      Endpoint supported = persistEndpoint("supported", false);
+
+      SearchPaginationInput input =
+          PaginationFixture.getDefault()
+              .size(100)
+              .textSearch(PREFIX)
+              .filterGroup(eolFilter("true"))
+              .build();
+
+      // Act
+      String response = search(input);
+
+      // Assert
+      List<String> ids = JsonPath.read(response, "$.content[*].asset_id");
+      assertThat(ids).containsExactly(eol.getId()).doesNotContain(supported.getId());
+      assertThat(((Number) JsonPath.read(response, "$.totalElements")).intValue()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("given_eqFalse_should_returnOnlySupportedEndpoints")
+    void given_eqFalse_should_returnOnlySupportedEndpoints() throws Exception {
+      // Arrange
+      Endpoint eol = persistEndpoint("eol", true);
+      Endpoint supported = persistEndpoint("supported", false);
+
+      SearchPaginationInput input =
+          PaginationFixture.getDefault()
+              .size(100)
+              .textSearch(PREFIX)
+              .filterGroup(eolFilter("false"))
+              .build();
+
+      // Act
+      String response = search(input);
+
+      // Assert
+      List<String> ids = JsonPath.read(response, "$.content[*].asset_id");
+      assertThat(ids).containsExactly(supported.getId()).doesNotContain(eol.getId());
+      assertThat(((Number) JsonPath.read(response, "$.totalElements")).intValue()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("given_sortOnEndOfLife_should_orderEndOfLifeEndpointsLast")
+    void given_sortOnEndOfLife_should_orderEndOfLifeEndpointsLast() throws Exception {
+      // Arrange
+      Endpoint eol = persistEndpoint("eol", true);
+      Endpoint supported = persistEndpoint("supported", false);
+
+      SearchPaginationInput input =
+          PaginationFixture.getDefault()
+              .size(100)
+              .textSearch(PREFIX)
+              .sorts(
+                  List.of(
+                      io.openaev.utils.pagination.SortField.builder()
+                          .property("endpoint_is_eol")
+                          .direction("asc")
+                          .build()))
+              .build();
+
+      // Act
+      String response = search(input);
+
+      // Assert
+      List<String> ids = JsonPath.read(response, "$.content[*].asset_id");
+      assertThat(ids).containsExactly(supported.getId(), eol.getId());
+    }
+
+    @Test
+    @DisplayName("given_unknownFilterKey_should_stillAnswerBadRequest")
+    void given_unknownFilterKey_should_stillAnswerBadRequest() throws Exception {
+      SearchPaginationInput input =
+          PaginationFixture.simpleSearchWithAndOperator(
+              "endpoint_not_a_field", "true", Filters.FilterOperator.eq);
+
+      mvc.perform(
+              post(ENDPOINT_URI + "/search")
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(asJsonString(input))
+                  .accept(MediaType.APPLICATION_JSON)
+                  .with(csrf()))
+          .andExpect(status().isBadRequest());
+    }
+  }
+
+  @Nested
+  @DisplayName("POST /api/endpoints/search - empty / not_empty on a Boolean column")
+  @WithMockUser(isAdmin = true)
+  class BooleanEmptyFilter {
+
+    private static final String PREFIX = "internet-facing-empty-";
+
+    private Endpoint persistEndpoint(String name, Boolean internetFacing) {
+      Endpoint endpoint = createEndpoint(PREFIX + name);
+      endpoint.setInternetFacing(internetFacing);
+      return endpointRepository.save(endpoint);
+    }
+
+    private SearchPaginationInput input(Filters.FilterOperator operator) {
+      Filters.Filter filter = new Filters.Filter();
+      filter.setKey("asset_internet_facing");
+      filter.setOperator(operator);
+      filter.setMode(Filters.FilterMode.or);
+      filter.setValues(new ArrayList<>());
+      Filters.FilterGroup filterGroup = new Filters.FilterGroup();
+      filterGroup.setMode(Filters.FilterMode.and);
+      filterGroup.setFilters(new ArrayList<>(List.of(filter)));
+      return PaginationFixture.getDefault()
+          .size(100)
+          .textSearch(PREFIX)
+          .filterGroup(filterGroup)
+          .build();
+    }
+
+    private String search(SearchPaginationInput input) throws Exception {
+      return mvc.perform(
+              post(ENDPOINT_URI + "/search")
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(asJsonString(input))
+                  .accept(MediaType.APPLICATION_JSON)
+                  .with(csrf()))
+          .andExpect(status().isOk())
+          .andReturn()
+          .getResponse()
+          .getContentAsString();
+    }
+
+    @Test
+    @DisplayName("given_emptyOperator_should_returnOnlyEndpointsWithANullValueAndTheirTotal")
+    void given_emptyOperator_should_returnOnlyEndpointsWithANullValueAndTheirTotal()
+        throws Exception {
+      // Arrange
+      Endpoint unset = persistEndpoint("unset", null);
+      Endpoint exposed = persistEndpoint("exposed", true);
+      Endpoint internal = persistEndpoint("internal", false);
+
+      // Act
+      String response = search(input(Filters.FilterOperator.empty));
+
+      // Assert
+      List<String> ids = JsonPath.read(response, "$.content[*].asset_id");
+      assertThat(ids)
+          .containsExactly(unset.getId())
+          .doesNotContain(exposed.getId(), internal.getId());
+      assertThat(((Number) JsonPath.read(response, "$.totalElements")).intValue()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("given_notEmptyOperator_should_returnEndpointsWithTrueOrFalse")
+    void given_notEmptyOperator_should_returnEndpointsWithTrueOrFalse() throws Exception {
+      // Arrange
+      Endpoint unset = persistEndpoint("unset", null);
+      Endpoint exposed = persistEndpoint("exposed", true);
+      Endpoint internal = persistEndpoint("internal", false);
+
+      // Act
+      String response = search(input(Filters.FilterOperator.not_empty));
+
+      // Assert
+      List<String> ids = JsonPath.read(response, "$.content[*].asset_id");
+      assertThat(ids)
+          .containsExactlyInAnyOrder(exposed.getId(), internal.getId())
+          .doesNotContain(unset.getId());
+      assertThat(((Number) JsonPath.read(response, "$.totalElements")).intValue()).isEqualTo(2);
     }
   }
 
