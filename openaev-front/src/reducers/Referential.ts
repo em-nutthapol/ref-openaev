@@ -141,7 +141,10 @@ const mergeDeepOverwriteLists = (a: any, b: any, deep = 0) => {
  * Entity keys that are platform-scoped.
  * These are preserved when switching tenant so the user session is not lost.
  */
+// Kept on a tenant switch. publicPlatformParameters must survive it: the login screen reads it
+// after a 401, when refetching it may be refused (anonymous rate limit).
 const PLATFORM_ENTITIES = [
+  'publicPlatformParameters',
   'platformParameters',
   'users',
   'tokens',
