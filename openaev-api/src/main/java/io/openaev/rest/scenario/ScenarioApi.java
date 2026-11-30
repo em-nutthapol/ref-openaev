@@ -165,8 +165,8 @@ public class ScenarioApi extends RestBehavior {
       TxCtx ctx, @Valid @RequestBody final ScenarioAndInjectorContractsInputs inputs) {
     String tenantId = writeScopeResolver.tenantForWrite(ctx, null);
     // The injects take their scenario's tenant and the contract search runs in the request scope.
-    // The ambient tenant is aligned on the write tenant for any row of this path that
-    // TenantBaseListener stamps from it; removing the alignment belongs to the v1 exit.
+    // The ambient tenant is aligned on the write tenant for any code of this path that reads it;
+    // removing the alignment belongs to the v1 exit.
     return ambientTenantBridge.callInTenant(
         tenantId,
         () ->
@@ -195,8 +195,8 @@ public class ScenarioApi extends RestBehavior {
     // several tenants cannot designate it and is refused, as on the create endpoint above.
     String tenantId = writeScopeResolver.tenantForWrite(ctx, null);
     // The injects take their scenario's tenant and the contract search runs in the request scope.
-    // The ambient tenant is aligned on the write tenant for any row of this path that
-    // TenantBaseListener stamps from it; removing the alignment belongs to the v1 exit.
+    // The ambient tenant is aligned on the write tenant for any code of this path that reads it;
+    // removing the alignment belongs to the v1 exit.
     return ambientTenantBridge.callInTenant(
         tenantId,
         () ->
