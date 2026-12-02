@@ -14,6 +14,7 @@ import io.openaev.engine.query.*;
 import io.openaev.rest.custom_dashboard.WidgetService;
 import io.openaev.service.EsAttackPathService;
 import io.openaev.service.EsSecurityDomainService;
+import io.openaev.service.UserService;
 import io.openaev.utils.es.WidgetToEntitiesInput;
 import io.openaev.utils.es.WidgetToEntitiesOutput;
 import io.openaev.utils.mapper.RawUserAuthMapper;
@@ -42,6 +43,7 @@ public class DashboardService {
   private final EsAttackPathService esAttackPathService;
   private final EngineService engineService;
   private final UserRepository userRepository;
+  private final UserService userService;
   private final WidgetService widgetService;
   private final EsSecurityDomainService esSecurityDomainService;
 
@@ -421,7 +423,13 @@ public class DashboardService {
    * @return list of {@link EsSearch} search results
    */
   public List<EsSearch> search(TxCtx ctx, final String search) {
-    List<RawUserAuthFlat> usersWithAuthFlat = userRepository.getUserWithAuth(currentUser().getId());
+    // Same visibility as the scenario and simulation listings: admins and full-visibility
+    // capabilities see every entity; anyone else is scoped to the grants they hold.
+    User user = userService.currentUser();
+    if (user.isAdminOrBypass() || user.getCapabilities().contains(Capability.ACCESS_ASSESSMENT)) {
+      return engineService.search(ctx, null, search, null);
+    }
+    List<RawUserAuthFlat> usersWithAuthFlat = userRepository.getUserWithAuth(user.getId());
     RawUserAuth userWithAuth = rawUserAuthMapper.toRawUserAuth(usersWithAuthFlat);
     return engineService.search(ctx, userWithAuth, search, null);
   }

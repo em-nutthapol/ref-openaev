@@ -314,6 +314,29 @@ public class ElasticService implements EngineService {
         ._toQuery();
   }
 
+  /**
+   * Grant scope of the global search: a document of a {@link EsBase#GRANT_SCOPED_ENTITIES} entity
+   * is kept only when the user's grants cover it or it carries no restriction; other entities are
+   * unchanged. A null user (the caller already resolved full visibility) and an admin user skip it.
+   */
+  private Query withSearchGrantScope(RawUserAuth user, Query query) {
+    Query restriction = user == null ? null : buildQueryRestrictions(user);
+    if (restriction == null) {
+      return query;
+    }
+    List<FieldValue> scoped = EsBase.GRANT_SCOPED_ENTITIES.stream().map(FieldValue::of).toList();
+    Query scopedEntity =
+        TermsQuery.of(
+                t ->
+                    t.field("base_entity.keyword")
+                        .terms(TermsQueryField.of(tq -> tq.value(scoped))))
+            ._toQuery();
+    Query otherEntity = BoolQuery.of(b -> b.mustNot(scopedEntity))._toQuery();
+    Query scope =
+        BoolQuery.of(b -> b.should(otherEntity, restriction).minimumShouldMatch("1"))._toQuery();
+    return BoolQuery.of(b -> b.must(query).filter(scope))._toQuery();
+  }
+
   private Query queryFromSearch(String search) {
     String text = search.trim();
     Query byText =
@@ -1392,7 +1415,9 @@ public class ElasticService implements EngineService {
 
   public List<EsSearch> search(
       TxCtx ctx, RawUserAuth user, String search, Filters.FilterGroup filter) {
-    Query query = buildQuery(ctx, user, search, filter, new HashMap<>(), new HashMap<>());
+    Query query =
+        withSearchGrantScope(
+            user, buildQuery(ctx, user, search, filter, new HashMap<>(), new HashMap<>()));
     try {
       SearchResponse<EsSearch> response =
           elasticClient.search(

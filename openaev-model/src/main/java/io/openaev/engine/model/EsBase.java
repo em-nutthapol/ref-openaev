@@ -70,6 +70,23 @@ import lombok.Setter;
     })
 public class EsBase {
 
+  /**
+   * Index names of the entities whose restrictions hold grantable resource ids: the global search
+   * keeps them within the grants of a non-admin user (or when they carry no restriction).
+   */
+  public static final List<String> GRANT_SCOPED_ENTITIES =
+      List.of(
+              EsScenario.class,
+              EsSimulation.class,
+              EsInject.class,
+              EsInjectExpectation.class,
+              EsFinding.class,
+              EsAttackObservation.class,
+              EsVulnerabilityObservation.class)
+          .stream()
+          .map(c -> c.getAnnotation(Indexable.class).index())
+          .toList();
+
   @Queryable(label = "id", filterable = true, sortable = true)
   @EsQueryable(keyword = true)
   private String base_id;
