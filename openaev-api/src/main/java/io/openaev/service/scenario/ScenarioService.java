@@ -75,6 +75,7 @@ import io.openaev.service.chaining.WorkflowOwnerScope;
 import io.openaev.service.chaining.WorkflowService;
 import io.openaev.service.organization.OrganizationService;
 import io.openaev.service.settings.TenantSettingsService;
+import io.openaev.service.tenants.TenantUserService;
 import io.openaev.service.utils.BulkDeleteExecutor;
 import io.openaev.telemetry.metric_collectors.ActionMetricCollector;
 import io.openaev.utils.FilterUtilsJpa;
@@ -1344,7 +1345,9 @@ public class ScenarioService {
       @NotBlank final String teamId,
       @NotNull final List<String> playerIds) {
     Team team = teamService.teamInScope(ctx, teamId);
-    Iterable<User> teamUsers = userRepository.findAllById(playerIds);
+    // Only members of the team's tenant are linked: any other id is dropped, as an unknown one.
+    Iterable<User> teamUsers =
+        TenantUserService.membersAmong(userRepository, team.getTenant().getId(), playerIds);
     // Reserved service/connector accounts are system users, never players: silently drop them so
     // team membership stays consistent with the player lists that hide them.
     List<User> playersToAdd = ReservedKeyValidator.excludeReservedUsers(teamUsers);
@@ -1360,6 +1363,7 @@ public class ScenarioService {
       @NotBlank final String teamId,
       @NotNull final List<String> playerIds) {
     Team team = teamService.teamInScope(ctx, teamId);
+    TenantUserService.requireMembers(userRepository, team.getTenant().getId(), playerIds);
     return this.enablePlayers(ctx, scenarioId, team, playerIds);
   }
 

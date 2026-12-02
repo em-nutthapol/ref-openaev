@@ -54,6 +54,7 @@ import io.openaev.service.chaining.WorkflowOwnerScope;
 import io.openaev.service.chaining.WorkflowService;
 import io.openaev.service.scenario.ScenarioService;
 import io.openaev.service.settings.TenantSettingsService;
+import io.openaev.service.tenants.TenantUserService;
 import io.openaev.utils.FilterUtilsJpa;
 import io.openaev.utils.InjectExpectationResultUtils.ExpectationResultsByType;
 import io.openaev.utils.TxCtxScopeUtils;
@@ -449,6 +450,8 @@ public class ExerciseApi extends RestBehavior {
       @PathVariable String teamId,
       @Valid @RequestBody ExerciseTeamPlayersEnableInput input) {
     Team team = teamService.teamInScope(ctx, teamId);
+    TenantUserService.requireMembers(
+        userRepository, team.getTenant().getId(), input.getPlayersIds());
     return hydrateForResponse(
         exerciseService.enablePlayers(ctx, exerciseId, team, input.getPlayersIds()));
   }
@@ -495,7 +498,10 @@ public class ExerciseApi extends RestBehavior {
       @PathVariable String teamId,
       @Valid @RequestBody ExerciseTeamPlayersEnableInput input) {
     Team team = teamService.teamInScope(ctx, teamId);
-    Iterable<User> teamUsers = userRepository.findAllById(input.getPlayersIds());
+    // Only members of the team's tenant are linked: any other id is dropped, as an unknown one.
+    Iterable<User> teamUsers =
+        TenantUserService.membersAmong(
+            userRepository, team.getTenant().getId(), input.getPlayersIds());
     // Reserved service/connector accounts are system users, never players: silently drop them so
     // team membership stays consistent with the player lists that hide them.
     List<User> playersToAdd = ReservedKeyValidator.excludeReservedUsers(teamUsers);
