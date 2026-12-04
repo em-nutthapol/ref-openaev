@@ -76,6 +76,9 @@ public class BatchQueueService<T extends Queueable> {
   // with no exception thrown (compareAndSet just silently keeps returning false).
   private final Map<Integer, AtomicBoolean> insertInProgress = new ConcurrentHashMap<>();
   private final ExecutorService executor;
+  // Runs the consumer callbacks of the RabbitMQ connection. Created once and reused by every
+  // reconnection: the client never shuts down an executor it was given, so stop() does.
+  private final ExecutorService connectionExecutor;
 
   /**
    * Public constructor of the BatchQueueService
@@ -104,6 +107,9 @@ public class BatchQueueService<T extends Queueable> {
     this.rabbitmqDriver = rabbitmqDriver;
 
     executor = Executors.newFixedThreadPool(queueConfig.getWorkerNumber());
+    connectionExecutor =
+        Executors.newFixedThreadPool(
+            queueConfig.getConsumerNumber() + queueConfig.getPublisherNumber());
     shutdownListener = this::handleConnectionShutdown;
     exchangeName =
         rabbitmqPrefix + String.format(BatchQueueService.EXCHANGE_KEY, queueConfig.getQueueName());
@@ -118,7 +124,14 @@ public class BatchQueueService<T extends Queueable> {
       queue.put(i, new LinkedBlockingQueue<>());
     }
 
-    establishConnection();
+    try {
+      establishConnection();
+    } catch (IOException | TimeoutException | RuntimeException e) {
+      // Nobody gets this instance to stop it: release what is already running, or its non-daemon
+      // threads keep the JVM alive after a failed startup
+      releaseAfterFailedConnection(e);
+      throw e;
+    }
 
     // A scheduler to handle batches that did not reach the critical mass. Wrapped in a try/catch as
     // a second, independent safeguard: an uncaught exception here would otherwise cancel every
@@ -148,9 +161,7 @@ public class BatchQueueService<T extends Queueable> {
    * @throws TimeoutException in case of issue while connecting to the server
    */
   private void establishConnection() throws IOException, TimeoutException {
-    ConnectionFactory factory =
-        rabbitmqDriver.createBatchConnectionFactory(
-            queueConfig.getConsumerNumber() + queueConfig.getPublisherNumber());
+    ConnectionFactory factory = rabbitmqDriver.createBatchConnectionFactory(connectionExecutor);
     connection = factory.newConnection();
 
     // Handle shutdown
@@ -401,7 +412,22 @@ public class BatchQueueService<T extends Queueable> {
     scheduledExecutor.shutdownNow();
     executor.shutdownNow();
     reconnectionExecutor.shutdownNow();
-    closeResources();
+    try {
+      closeResources();
+    } finally {
+      connectionExecutor.shutdownNow();
+    }
+  }
+
+  private void releaseAfterFailedConnection(Exception failure) {
+    executor.shutdownNow();
+    try {
+      closeResources();
+    } catch (Exception closeFailure) {
+      failure.addSuppressed(closeFailure);
+    } finally {
+      connectionExecutor.shutdownNow();
+    }
   }
 
   /**

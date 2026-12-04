@@ -3,7 +3,7 @@ package io.openaev.driver;
 import com.rabbitmq.client.ConnectionFactory;
 import io.openaev.config.RabbitMQSslConfiguration;
 import io.openaev.config.RabbitmqConfig;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
@@ -67,20 +67,19 @@ public class RabbitmqDriver {
    * <ul>
    *   <li>Automatic recovery disabled (reconnection is handled manually)
    *   <li>Shorter heartbeat and connection timeout
-   *   <li>Dedicated thread pool for the connection's I/O
+   *   <li>Consumer callbacks run on the given executor, which the caller owns and shuts down
    * </ul>
    *
-   * @param threadPoolSize number of threads for the connection's shared executor (typically
-   *     consumerCount + publisherCount)
+   * @param sharedExecutor the executor of the connection's consumer callbacks
    * @return a configured ConnectionFactory for batch use
    */
-  public ConnectionFactory createBatchConnectionFactory(int threadPoolSize) {
+  public ConnectionFactory createBatchConnectionFactory(ExecutorService sharedExecutor) {
     ConnectionFactory factory = createConnectionFactory();
     factory.setAutomaticRecoveryEnabled(false);
     factory.setNetworkRecoveryInterval(5000);
     factory.setRequestedHeartbeat(30);
     factory.setConnectionTimeout(10000);
-    factory.setSharedExecutor(Executors.newFixedThreadPool(threadPoolSize));
+    factory.setSharedExecutor(sharedExecutor);
     return factory;
   }
 

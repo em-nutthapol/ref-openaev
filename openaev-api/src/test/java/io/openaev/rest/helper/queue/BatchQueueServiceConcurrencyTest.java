@@ -79,7 +79,8 @@ class BatchQueueServiceConcurrencyTest {
   }
 
   private void initService() throws IOException, TimeoutException {
-    when(rabbitmqDriver.createBatchConnectionFactory(anyInt())).thenReturn(connectionFactory);
+    when(rabbitmqDriver.createBatchConnectionFactory(any(ExecutorService.class)))
+        .thenReturn(connectionFactory);
     when(connectionFactory.newConnection()).thenReturn(connection);
     when(connection.createChannel()).thenReturn(publisherChannel, consumerChannel);
     service =
@@ -207,7 +208,8 @@ class BatchQueueServiceConcurrencyTest {
 
       Channel pub = mock(Channel.class);
       Channel cons = mock(Channel.class);
-      when(rabbitmqDriver.createBatchConnectionFactory(anyInt())).thenReturn(connectionFactory);
+      when(rabbitmqDriver.createBatchConnectionFactory(any(ExecutorService.class)))
+          .thenReturn(connectionFactory);
       when(connectionFactory.newConnection()).thenReturn(connection);
       when(connection.createChannel()).thenReturn(pub, cons);
 

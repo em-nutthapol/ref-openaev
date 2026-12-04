@@ -9,6 +9,7 @@ import io.openaev.database.model.Step;
 import io.openaev.database.model.Workflow;
 import io.openaev.database.repository.StepRepository;
 import io.openaev.database.repository.WorkflowRepository;
+import io.openaev.service.RabbitmqService;
 import io.openaev.service.queue.BatchQueueService;
 import io.openaev.service.queue.QueueExecution;
 import java.io.IOException;
@@ -32,6 +33,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class QueueChainingServiceTest {
 
   @Mock private OpenAEVConfig openAEVConfig;
+
+  @Mock private RabbitmqService rabbitmqService;
 
   @Mock private BatchQueueService<StepEvent> delayQueueService;
 
@@ -97,6 +100,26 @@ class QueueChainingServiceTest {
 
       // Act & Assert
       assertThrows(RuntimeException.class, () -> queueChainingService.init());
+    }
+
+    @Test
+    @DisplayName("should stop the ready queue when the update queue cannot be created")
+    void given_updateQueueFails_should_stopReadyQueue() throws Exception {
+      // Arrange
+      Map<String, QueueConfig> queueConfig = new HashMap<>();
+      queueConfig.put("workflows-ready", new QueueConfig());
+      queueConfig.put("workflows-update", new QueueConfig());
+      when(openAEVConfig.getQueueConfig()).thenReturn(queueConfig);
+      doReturn(readyQueueService)
+          .doThrow(new IOException("broker unreachable"))
+          .when(rabbitmqService)
+          .createBatchQueueService(any(), any(), any(), any(), any());
+
+      // Act
+      assertThrows(IOException.class, () -> queueChainingService.init());
+
+      // Assert
+      verify(readyQueueService).stop();
     }
   }
 

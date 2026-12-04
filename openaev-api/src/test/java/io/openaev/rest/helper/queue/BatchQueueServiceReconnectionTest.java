@@ -2,6 +2,8 @@ package io.openaev.rest.helper.queue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 
@@ -14,6 +16,7 @@ import io.openaev.service.queue.QueueExecution;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterEach;
@@ -44,10 +47,11 @@ class BatchQueueServiceReconnectionTest {
   private static final String RABBITMQ_PREFIX = "test_";
   private BatchQueueService<BatchQueueServiceTest.TestQueueable> service;
   private ShutdownListener capturedShutdownListener;
+  private QueueConfig queueConfig;
 
   @BeforeEach
   void setUp() throws IOException, TimeoutException {
-    QueueConfig queueConfig = new QueueConfig();
+    queueConfig = new QueueConfig();
     queueConfig.setQueueName("test-queue");
     queueConfig.setPublisherNumber(1);
     queueConfig.setConsumerNumber(1);
@@ -57,7 +61,8 @@ class BatchQueueServiceReconnectionTest {
     queueConfig.setPublisherQos(10);
     queueConfig.setConsumerQos(10);
 
-    when(rabbitmqDriver.createBatchConnectionFactory(anyInt())).thenReturn(connectionFactory);
+    when(rabbitmqDriver.createBatchConnectionFactory(any(ExecutorService.class)))
+        .thenReturn(connectionFactory);
     when(connectionFactory.newConnection()).thenReturn(connection);
     when(connection.createChannel()).thenReturn(publisherChannel, consumerChannel);
 
@@ -175,6 +180,47 @@ class BatchQueueServiceReconnectionTest {
     cancelCallback.handle("consumer-test-queue-0");
 
     assertEquals(1, getReconnectionExecutor().getQueue().size());
+  }
+
+  @Test
+  @DisplayName("should reuse one connection executor across reconnections and shut it down on stop")
+  void shouldReuseConnectionExecutorAndShutItDownOnStop() throws Exception {
+    // Arrange
+    captureCancelCallback().handle("consumer-test-queue-0");
+
+    // Act
+    invokeAttemptReconnection();
+    service.stop();
+
+    // Assert
+    ArgumentCaptor<ExecutorService> executors = ArgumentCaptor.forClass(ExecutorService.class);
+    verify(rabbitmqDriver, times(2)).createBatchConnectionFactory(executors.capture());
+    assertSame(executors.getAllValues().get(0), executors.getAllValues().get(1));
+    assertTrue(executors.getValue().isShutdown());
+  }
+
+  @Test
+  @DisplayName("should shut down its connection executor when the first connection fails")
+  void shouldShutDownConnectionExecutorWhenFirstConnectionFails() throws Exception {
+    // Arrange
+    when(connectionFactory.newConnection()).thenThrow(new IOException("broker unreachable"));
+
+    // Act
+    assertThrows(
+        IOException.class,
+        () ->
+            new BatchQueueService<>(
+                BatchQueueServiceTest.TestQueueable.class,
+                queueExecution,
+                RABBITMQ_PREFIX,
+                new ObjectMapper(),
+                queueConfig,
+                rabbitmqDriver));
+
+    // Assert: the last executor handed to the driver is the one of the failed instance
+    ArgumentCaptor<ExecutorService> executors = ArgumentCaptor.forClass(ExecutorService.class);
+    verify(rabbitmqDriver, times(2)).createBatchConnectionFactory(executors.capture());
+    assertTrue(executors.getValue().isShutdown());
   }
 
   private void invokeAttemptReconnection() throws Exception {

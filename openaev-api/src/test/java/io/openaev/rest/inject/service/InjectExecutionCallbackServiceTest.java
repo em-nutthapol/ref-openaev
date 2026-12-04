@@ -101,4 +101,14 @@ class InjectExecutionCallbackServiceTest {
     verify(injectExecutionService).handleInjectExecutionCallback("inject-1", "agent-1", input);
     verifyNoInteractions(injectService, injectTraceQueue);
   }
+
+  @Test
+  @DisplayName("Stops the inject trace queue when the context closes")
+  void given_contextCloses_should_stopQueue() throws Exception {
+    // Act
+    service.stopQueue();
+
+    // Assert
+    verify(injectTraceQueue).stop();
+  }
 }

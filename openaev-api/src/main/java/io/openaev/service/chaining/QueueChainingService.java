@@ -64,13 +64,24 @@ public class QueueChainingService {
             DEFAULT_TENANT_UUID);
 
     // Initializing the queue to manage update event from external sources
-    updateQueueService =
-        rabbitmqService.createBatchQueueService(
-            ExternalUpdateEvent.class,
-            null,
-            objectMapper,
-            openAEVConfig.getQueueConfig().get("workflows-update"),
-            DEFAULT_TENANT_UUID);
+    try {
+      updateQueueService =
+          rabbitmqService.createBatchQueueService(
+              ExternalUpdateEvent.class,
+              null,
+              objectMapper,
+              openAEVConfig.getQueueConfig().get("workflows-update"),
+              DEFAULT_TENANT_UUID);
+    } catch (IOException | TimeoutException | RuntimeException e) {
+      // A failed init skips @PreDestroy: stop the ready queue here, or its threads outlive the
+      // context
+      try {
+        readyQueueService.stop();
+      } catch (IOException | TimeoutException | RuntimeException stopFailure) {
+        e.addSuppressed(stopFailure);
+      }
+      throw e;
+    }
   }
 
   @PreDestroy
