@@ -372,7 +372,7 @@ public class InjectExecutionStep implements ActionStep {
    * Records the run's attack-path rows, non-fatal. The whole ingestion (resolution + write) runs
    * inside {@code onRun}, which opens its own tenant-scoped REQUIRES_NEW transaction, so a failure
    * here is caught and logged and can never roll the inject execution back. Recover around this
-   * boundary, never inside {@code onRun} (activate-tenant-table skill).
+   * boundary, never inside {@code onRun} (tenant isolation guide).
    */
   private void recordAttackPathExecution(Step readyStep, Inject inject) {
     try {
@@ -740,7 +740,11 @@ public class InjectExecutionStep implements ActionStep {
             data.getInjectorContract(), parentTenantId);
 
     Injector injector = injectUtils.resolveInjector(data.getInjectorId(), injectorContract);
-    Inject inject = data.toInject(injectorContract, injector);
+    Inject inject =
+        data.toInject(
+            simulation != null ? simulation.getTenant() : scenario.getTenant(),
+            injectorContract,
+            injector);
     inject.setUser(this.userService.currentUser());
 
     inject.setTeams(teamService.getTeamsByIds(data.getTeams()));
