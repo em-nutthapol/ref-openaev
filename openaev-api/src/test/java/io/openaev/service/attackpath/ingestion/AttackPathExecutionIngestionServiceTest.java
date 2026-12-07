@@ -58,10 +58,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Stream;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -777,51 +781,93 @@ class AttackPathExecutionIngestionServiceTest extends IntegrationTest {
     assertThat(personRow.getTargetHostname()).isEqualTo("sam@corp.example");
   }
 
-  @Test
+  private static final String SEED_DOMAIN_CONTRACT =
+      """
+      {"fields": [
+        {"key": "domain", "type": "text", "mandatory": true},
+        {"key": "organization", "type": "text", "mandatory": false}
+      ]}""";
+
+  private static final String MANUAL_HOSTNAME_CONTRACT =
+      """
+      {"fields": [
+        {"key": "target_selector", "type": "select", "mandatory": true},
+        {"key": "hostname", "type": "text", "mandatory": false,
+         "mandatoryConditionFields": ["target_selector"],
+         "mandatoryConditionValues": {"target_selector": ["manual"]}}
+      ]}""";
+
+  private static final String TEAM_CONTRACT =
+      """
+      {"fields": [
+        {"key": "teams", "type": "team", "mandatory": false},
+        {"key": "subject", "type": "text", "mandatory": true}
+      ]}""";
+
+  static Stream<Arguments> discoveryInjects() {
+    return Stream.of(
+        Arguments.of(
+            SEED_DOMAIN_CONTRACT,
+            "{\"domain\": \"example.com, example.org\", \"organization\": \"Example\"}",
+            List.of("example.com", "example.org")),
+        Arguments.of(
+            MANUAL_HOSTNAME_CONTRACT,
+            "{\"target_selector\": \"manual\", \"hostname\": \"example.com\"}",
+            List.of("example.com")),
+        Arguments.of(TEAM_CONTRACT, "{\"subject\": \"Hello\"}", List.of()));
+  }
+
+  @ParameterizedTest
+  @MethodSource("discoveryInjects")
   @DisplayName(
-      "Injector inject without target_selector, or manual without targets, has no row and no index")
-  void given_injectorContentWithoutTargetFields_should_resolveNoRowAndNoIndex() {
-    // Arrange: a domain discovery takes a seed domain (no target_selector), and a manual contract
-    // may name its field "hostname" instead of "targets"; both used to fail the step update.
-    Tenant tenant = tenantRepository.save(TenantFixture.getTenant("ap-no-target-fields"));
+      "Injector inject given its targets as text: one discovered row per target, indexed on the"
+          + " first; a team contract with no target selector has none")
+  void given_injectorGivenTargetsAsText_should_resolveOneDiscoveredRowPerTarget(
+      String contractContent, String injectContent, List<String> expectedTargets) throws Exception {
+    // Arrange: a domain discovery takes a seed domain (no target_selector), a manual contract may
+    // name its field "hostname" instead of "targets"
+    Tenant tenant = tenantRepository.save(TenantFixture.getTenant("ap-discovery-targets"));
     Exercise exercise = new Exercise();
-    exercise.setId("SIM-NO-TARGET-FIELDS");
+    exercise.setId("SIM-DISCOVERY-TARGETS");
 
     Injector injector = new Injector();
-    injector.setId("injector-censys");
+    injector.setId("injector-discovery");
     injector.setType("openaev_censys");
     injector.setName("Censys");
 
     InjectorContract contract = contractOf(tenant);
     contract.setNeedsExecutor(false);
+    contract.setContent(contractContent);
 
-    Step stepTemplate = StepFixture.getDefaultStepTemplate();
-    stepTemplate.setId("tmpl-no-target-fields");
-    Step step = StepFixture.getDefaultStepTemplate();
-    step.setId("step-no-target-fields");
-    step.setStepTemplate(stepTemplate);
+    Step step = stepOf("tmpl-discovery-targets", "step-discovery-targets");
 
-    com.fasterxml.jackson.databind.node.ObjectNode seedOnly =
-        com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
-    seedOnly.put("domain", "example.com");
-    com.fasterxml.jackson.databind.node.ObjectNode manualHostname =
-        com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
-    manualHostname.put("target_selector", "manual");
-    manualHostname.put("hostname", "example.com");
+    Inject inject = InjectFixture.getDefaultInject();
+    inject.setId("inject-discovery");
+    inject.setExercise(exercise);
+    inject.setTenant(tenant);
+    inject.setInjectorContract(contract);
+    inject.setInjector(injector);
+    inject.setContent(
+        (com.fasterxml.jackson.databind.node.ObjectNode)
+            new com.fasterxml.jackson.databind.ObjectMapper().readTree(injectContent));
 
-    for (com.fasterxml.jackson.databind.node.ObjectNode content :
-        List.of(seedOnly, manualHostname)) {
-      Inject inject = InjectFixture.getDefaultInject();
-      inject.setId("inject-discovery");
-      inject.setExercise(exercise);
-      inject.setTenant(tenant);
-      inject.setInjectorContract(contract);
-      inject.setInjector(injector);
-      inject.setContent(content);
+    // Act
+    List<AttackPathExecution> rows = ingestionService.getAttackPathExecution(inject, step, null);
+    String index = ingestionService.getExecutionIndex(inject, null);
 
-      // Act + Assert
-      assertThat(ingestionService.getAttackPathExecution(inject, step, null)).isEmpty();
-      assertThat(ingestionService.getExecutionIndex(inject, null)).isNull();
+    // Assert
+    assertThat(rows)
+        .extracting(AttackPathExecution::getTargetKey)
+        .containsExactlyElementsOf(expectedTargets);
+    assertThat(rows).allSatisfy(row -> assertThat(row.getTargetKind()).isEqualTo("DISCOVERED"));
+    if (expectedTargets.isEmpty()) {
+      assertThat(index).isNull();
+    } else {
+      assertThat(index)
+          .isEqualTo(
+              AttackPathIds.executionNode(
+                  inject.getId(), expectedTargets.getFirst(), injector.getId()));
+      assertThat(rows.getFirst().getId()).isEqualTo(index);
     }
   }
 
