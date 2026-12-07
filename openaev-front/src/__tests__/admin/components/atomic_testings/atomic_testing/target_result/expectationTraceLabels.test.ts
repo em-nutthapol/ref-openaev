@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
   hasCollectorTraces,
+  sharedTraceLink,
   traceMatchTypeLabelKey,
   traceWording,
 } from '../../../../../../admin/components/atomic_testings/atomic_testing/target_result/expectationTraceLabels';
+import type { InjectExpectationTrace } from '../../../../../../utils/api-types';
 
 describe('expectationTraceLabels', () => {
   describe('Function: traceMatchTypeLabelKey()', () => {
@@ -50,6 +52,27 @@ describe('expectationTraceLabels', () => {
       // -- ASSERT --
       expect(wording.column).toBe('Alerts');
       expect(wording.timeColumn).toBe('Detection time');
+    });
+  });
+
+  describe('Function: sharedTraceLink()', () => {
+    const trace = (link?: string) => ({ inject_expectation_trace_alert_link: link }) as InjectExpectationTrace;
+    const SEARCH = 'https://console.example.com/events/search?filter=x';
+
+    it('given several traces with the same link, should return that link', () => {
+      // -- ACT & ASSERT --
+      expect(sharedTraceLink([trace(SEARCH), trace(SEARCH), trace(SEARCH)])).toBe(SEARCH);
+    });
+
+    it.each([
+      ['a single trace', [trace(SEARCH)]],
+      ['different links', [trace(SEARCH), trace('https://console.example.com/alerts/2')]],
+      ['traces without link', [trace(), trace()]],
+      ['one trace without link', [trace(SEARCH), trace()]],
+      ['no trace', []],
+    ])('given %s, should return undefined', (_case, traces) => {
+      // -- ACT & ASSERT --
+      expect(sharedTraceLink(traces)).toBeUndefined();
     });
   });
 });

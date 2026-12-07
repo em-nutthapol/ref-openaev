@@ -12,6 +12,14 @@ const MATCH_TYPE_LABELS: Record<TraceMatchType, string> = {
 export const traceMatchTypeLabelKey = (matchType: InjectExpectationTrace['inject_expectation_trace_match_type']): string | undefined =>
   (matchType ? MATCH_TYPE_LABELS[matchType] : undefined);
 
+// The link that every trace shares, when there are several traces and they all open the same
+// page (a Logging search, for example). The dialog then shows this link once, not on each row.
+export const sharedTraceLink = (traces: InjectExpectationTrace[]): string | undefined => {
+  const links = new Set(traces.map(trace => trace.inject_expectation_trace_alert_link?.trim()));
+  const [link] = links;
+  return traces.length > 1 && links.size === 1 && link ? link : undefined;
+};
+
 // Collector results that come with traces: the security platform recorded the attack.
 const RESULTS_WITH_TRACES = ['prevented', 'detected', 'logged'];
 

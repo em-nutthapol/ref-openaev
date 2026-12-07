@@ -1,4 +1,4 @@
-import { IconButton } from '@filigran/design-system';
+import { Button, IconButton } from '@filigran/design-system';
 import { CloseOutlined, NotificationsActiveOutlined, NotificationsOffOutlined, OpenInNew } from '@mui/icons-material';
 import { Box, Dialog, DialogContent, Skeleton, Typography } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
@@ -11,7 +11,7 @@ import ItemSecurityPlatformType from '../../../../../components/ItemSecurityPlat
 import { OpenCtiRowMark } from '../../../../../components/xtm/XtmPivot';
 import type { InjectExpectationResult, InjectExpectationTrace } from '../../../../../utils/api-types';
 import { type InjectExpectationsStore } from '../../../common/injects/expectations/Expectation';
-import { traceMatchTypeLabelKey, traceWording } from './expectationTraceLabels';
+import { sharedTraceLink, traceMatchTypeLabelKey, traceWording } from './expectationTraceLabels';
 import useExpectationSourceLogo from './useExpectationSourceLogo';
 
 interface Props {
@@ -71,6 +71,8 @@ const TargetResultAlertsDialog: FunctionComponent<Props> = ({
     const dateB = b.inject_expectation_trace_date ?? b.inject_expectation_trace_created_at ?? '';
     return dateB.localeCompare(dateA);
   });
+  // When all traces open the same page, the link is shown once in the header, not on each row.
+  const sharedLink = sharedTraceLink(sortedTraces);
 
   const alertCountLabel = (() => {
     if (loading) {
@@ -166,6 +168,17 @@ const TargetResultAlertsDialog: FunctionComponent<Props> = ({
             </Typography>
           </Box>
         </div>
+        {sharedLink && (
+          <>
+            <OpenCtiRowMark kind="alerts" objectKey={sharedLink} label="Investigate in OpenCTI" />
+            <Button asChild priority="secondary" style={{ flexShrink: 0 }}>
+              <a href={sharedLink} target="_blank" rel="noopener noreferrer" data-testid="target-result-alerts-shared-link">
+                <OpenInNew fontSize="small" />
+                {t('Open in the security platform')}
+              </a>
+            </Button>
+          </>
+        )}
         <IconButton
           icon={<CloseOutlined fontSize="small" />}
           aria-label={t('Close')}
@@ -242,6 +255,8 @@ const TargetResultAlertsDialog: FunctionComponent<Props> = ({
               const alertName = expectationTrace.inject_expectation_trace_alert_name?.trim() || t('Unknown');
               const alertLink = expectationTrace.inject_expectation_trace_alert_link;
               const alertHost = extractHost(alertLink);
+              // A shared link is in the header, so the row itself is not a link.
+              const rowLink = sharedLink ? undefined : alertLink;
               const alertDate = expectationTrace.inject_expectation_trace_date ?? expectationTrace.inject_expectation_trace_created_at;
               // What matched the inject in a log event (marker or IP), only written for Logging.
               const matchTypeKey = traceMatchTypeLabelKey(expectationTrace.inject_expectation_trace_match_type);
@@ -299,7 +314,7 @@ const TargetResultAlertsDialog: FunctionComponent<Props> = ({
                       {[alertHost, matchTypeKey ? t(matchTypeKey) : undefined, alertDate ? fldt(alertDate) : undefined].filter(Boolean).join(' · ')}
                     </Typography>
                   </div>
-                  {alertLink && (
+                  {rowLink && (
                     <OpenInNew sx={{
                       fontSize: 16,
                       flexShrink: 0,
@@ -320,11 +335,11 @@ const TargetResultAlertsDialog: FunctionComponent<Props> = ({
                 ...(traceIndex > 0 && { borderTop: `1px solid ${alpha(theme.palette.text.primary, 0.05)}` }),
               } as const;
 
-              const row = alertLink
+              const row = rowLink
                 ? (
                     <Box
                       component="a"
-                      href={alertLink}
+                      href={rowLink}
                       target="_blank"
                       rel="noopener noreferrer"
                       data-testid="target-result-alert-row"
@@ -375,7 +390,7 @@ const TargetResultAlertsDialog: FunctionComponent<Props> = ({
                   }}
                 >
                   {row}
-                  {alertLink && <OpenCtiRowMark kind="alerts" objectKey={alertLink} label="Investigate in OpenCTI" reserveSlot />}
+                  {rowLink && <OpenCtiRowMark kind="alerts" objectKey={rowLink} label="Investigate in OpenCTI" reserveSlot />}
                 </Box>
               );
             })}
