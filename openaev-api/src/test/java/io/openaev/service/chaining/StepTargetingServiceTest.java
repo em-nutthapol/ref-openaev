@@ -6,6 +6,9 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import io.openaev.database.model.Condition;
 import io.openaev.database.model.ConditionType;
 import io.openaev.database.model.InjectorContract;
@@ -16,9 +19,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -336,5 +343,79 @@ class StepTargetingServiceTest {
         .thenReturn(Map.of("template-1", List.of(mapperTo("recipients"))));
 
     assertThat(stepTargetingService.hasTargetFeedingMapperConditions(readyStep, false)).isTrue();
+  }
+
+  // ---------------------------------------------------------------------------
+  // runsOnConfiguredSeed / feedsTechnicalTarget
+  // ---------------------------------------------------------------------------
+
+  /** Step data of a contract with these field keys, holding this inject content. */
+  private static String seedStepData(List<String> contractFieldKeys, String content) {
+    JsonObject contract = new JsonObject();
+    contract.addProperty("injector_contract_id", "contract-discovery");
+    if (contractFieldKeys != null) {
+      JsonArray fields = new JsonArray();
+      contractFieldKeys.forEach(
+          key -> {
+            JsonObject field = new JsonObject();
+            field.addProperty("key", key);
+            field.addProperty("type", "text");
+            fields.add(field);
+          });
+      JsonObject contractContent = new JsonObject();
+      contractContent.add("fields", fields);
+      contract.addProperty("injector_contract_content", contractContent.toString());
+    }
+    JsonObject data = new JsonObject();
+    data.add("inject_injector_contract", contract);
+    if (content != null) {
+      data.add("inject_content", JsonParser.parseString(content));
+    }
+    return data.toString();
+  }
+
+  private static final List<String> DISCOVERY_FIELDS = List.of("target_selector", "hostname");
+  private static final List<String> SCAN_FIELDS = List.of("target_selector", "targets");
+
+  static Stream<Arguments> seedSteps() {
+    return Stream.of(
+        Arguments.of(
+            "manual on a contract with no targets field",
+            seedStepData(DISCOVERY_FIELDS, "{\"target_selector\":\"manual\"}"),
+            true),
+        Arguments.of(
+            "manual as a one-element array",
+            seedStepData(DISCOVERY_FIELDS, "{\"target_selector\":[\"manual\"]}"),
+            true),
+        Arguments.of(
+            "assets mode",
+            seedStepData(DISCOVERY_FIELDS, "{\"target_selector\":\"asset-groups\"}"),
+            false),
+        Arguments.of(
+            "manual on a contract with a targets field",
+            seedStepData(SCAN_FIELDS, "{\"target_selector\":\"manual\"}"),
+            false),
+        Arguments.of(
+            "manual with no contract snapshot",
+            seedStepData(null, "{\"target_selector\":\"manual\"}"),
+            false),
+        Arguments.of("no inject content", seedStepData(DISCOVERY_FIELDS, null), false));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("seedSteps")
+  @DisplayName("runsOnConfiguredSeed - only a manual step on a contract without targets field")
+  void given_stepData_should_tellWhetherItRunsOnItsConfiguredSeed(
+      String description, String data, boolean expected) {
+    assertThat(stepTargetingService.runsOnConfiguredSeed(stepWithData(data))).isEqualTo(expected);
+  }
+
+  @Test
+  @DisplayName("feedsTechnicalTarget - manual targets feed a target, a seed hostname does not")
+  void given_contentKeys_should_tellWhichFeedATechnicalTarget() {
+    Step step = stepWithData(seedStepData(DISCOVERY_FIELDS, null));
+
+    assertThat(stepTargetingService.feedsTechnicalTarget(step, "targets")).isTrue();
+    assertThat(stepTargetingService.feedsTechnicalTarget(step, "hostname")).isFalse();
   }
 }
