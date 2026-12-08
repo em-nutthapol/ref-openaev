@@ -28,6 +28,19 @@ public class XtmHubCollectorConfig {
       "${openbas.xtm.hub.collector.news-feed-interval:${openaev.xtm.hub.collector.news-feed-interval:3600}}")
   private Integer newsFeedInterval;
 
+  // TEMP: hardcoded because the feature environment overrides the properties. Revert before merge.
+  private static final int TEMP_NEWS_FEED_INTERVAL = 10;
+
+  // TEMP: the collector is always enabled.
+  public boolean isEnable() {
+    return true;
+  }
+
+  // TEMP: see TEMP_NEWS_FEED_INTERVAL.
+  public Integer getNewsFeedInterval() {
+    return TEMP_NEWS_FEED_INTERVAL;
+  }
+
   /** The connectivity check interval, or its default when configured with a non-positive value. */
   public int getEffectiveConnectivityCheckInterval() {
     return effective(connectivityCheckInterval);
@@ -35,7 +48,7 @@ public class XtmHubCollectorConfig {
 
   /** The news feed interval, or its default when configured with a non-positive value. */
   public int getEffectiveNewsFeedInterval() {
-    return effective(newsFeedInterval);
+    return effective(getNewsFeedInterval());
   }
 
   private static int effective(Integer interval) {
