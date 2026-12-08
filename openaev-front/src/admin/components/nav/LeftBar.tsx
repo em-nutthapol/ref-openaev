@@ -6,7 +6,6 @@ import { DASHBOARD_BASE_URL, THREAT_ARSENAL_BASE_URL } from '../../../constants/
 import useAuth from '../../../utils/hooks/useAuth';
 import { useAbility } from '../../../utils/permissions/permissionsContext';
 import { ACTIONS, SUBJECTS } from '../../../utils/permissions/types';
-import { isFeatureEnabled } from '../../../utils/utils';
 import { GETTING_STARTED_URI } from '../getting_started/GettingStartedRoutes';
 import useAnalyticsTabs, { analyticsEntryPath, REPORTING_BASE_URL } from '../workspaces/useAnalyticsTabs';
 import { ASSESSMENT_ACCESS_CHECKS } from './config/assessment.config';
@@ -21,7 +20,6 @@ const LeftBar = () => {
   // tenant). Passing no headerElement in the single-tenant case keeps the menu
   // clean and avoids an orphan divider above the first entry (Home).
   const hasTenantSwitcher = (userTenants ?? []).length > 1;
-  const isCredentialAssetEnabled = isFeatureEnabled('CREDENTIAL_ASSET');
   const analyticsTabs = useAnalyticsTabs();
   // Same checks as the list routes: users with grants only still reach what is granted to them
   const canAccessAssessments = ASSESSMENT_ACCESS_CHECKS.some(({ action, subject }) => ability.can(action, subject));
@@ -105,14 +103,12 @@ const LeftBar = () => {
           label: 'Asset groups',
           userRight: ability.can(ACTIONS.ACCESS, SUBJECTS.ASSETS),
         },
-        ...isCredentialAssetEnabled
-          ? [{
-              path: `/admin/credentials`,
-              icon: () => (<Icon name="key-round" size={16} />),
-              label: 'Credentials',
-              userRight: ability.can(ACTIONS.ACCESS, SUBJECTS.CREDENTIALS),
-            }]
-          : [],
+        {
+          path: `/admin/credentials`,
+          icon: () => (<Icon name="key-round" size={16} />),
+          label: 'Credentials',
+          userRight: ability.can(ACTIONS.ACCESS, SUBJECTS.CREDENTIALS),
+        },
       ],
     },
     {
