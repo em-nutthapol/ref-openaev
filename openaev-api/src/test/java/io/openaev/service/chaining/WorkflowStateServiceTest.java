@@ -484,6 +484,19 @@ class WorkflowStateServiceTest {
     }
 
     @Test
+    @DisplayName("records nothing for an output that is not an object")
+    void given_outputNotAnObject_should_recordNothing() {
+      // Act
+      workflowStateService.syncStepOutput(
+          new JsonArray(),
+          Map.of("hosts", ChainingMappedType.primitive(PrimitiveType.IPv4)),
+          stepRun(stepTemplate));
+
+      // Assert
+      verifyNoInteractions(workflowStateStore);
+    }
+
+    @Test
     @DisplayName("records nothing for a run with no template")
     void given_runWithoutTemplate_should_recordNothing() {
       // Arrange

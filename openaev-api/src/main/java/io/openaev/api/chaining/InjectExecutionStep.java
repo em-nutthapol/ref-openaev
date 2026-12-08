@@ -40,6 +40,7 @@ import io.openaev.service.attackpath.ingestion.AttackPathExecutionIngestionServi
 import io.openaev.service.attackpath.ingestion.AttackPathFindingIngestionService;
 import io.openaev.service.chaining.*;
 import io.openaev.utils.ConditionUtils;
+import io.openaev.utils.InjectContentUtils;
 import io.openaev.utils.InjectUtils;
 import io.openaev.utils.TargetType;
 import io.openaev.utils.injector_contract.InjectorContractContentUtils;
@@ -83,6 +84,13 @@ public class InjectExecutionStep implements ActionStep {
           .findAndRegisterModules()
           .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
   private static final String STEP_INJECTOR_CONTRACT = "inject_injector_contract";
+
+  /** Inject content keys {@link #applyChainingTarget} overwrites on an external injector. */
+  private static final Set<String> CHAINING_TARGET_CONTENT_KEYS =
+      Set.of(
+          InjectContentUtils.TARGET_SELECTOR_CONTENT_KEY,
+          InjectContentUtils.MANUAL_TARGETS_CONTENT_KEY,
+          "targets_assets");
 
   private final InjectorContractService injectorContractService;
   private final UserService userService;
@@ -926,8 +934,9 @@ public class InjectExecutionStep implements ActionStep {
    * StepTargetingService} so callers stay agnostic.
    *
    * <p>The dedup hash of an expanded batch is the target and the batch inputs the expansion keeps:
-   * a mapper feeding a target field is overridden by the target, so the combinations that differ
-   * only there run the target once, however the pool grows.
+   * on an external injector the target overwrites the manual target fields, so the combinations
+   * that differ only there run the target once, however the pool grows. Batches sharing a hash are
+   * returned once.
    *
    * @param batches original condition batches to expand
    * @param workflowRun the running workflow (provides the scope)
@@ -949,11 +958,12 @@ public class InjectExecutionStep implements ActionStep {
 
     // Manual (raw IP) targets - including IPv4/IPv6 produced by upstream actions - only apply to
     // external injectors. Payload-based injects run on an agent/endpoint, so expand per asset only.
+    boolean externalInjector = !stepTargetingService.hasPayload(stepTemplate);
     ScopeService.ManualTargets manualTargets =
-        stepTargetingService.hasPayload(stepTemplate)
-            ? ScopeService.ManualTargets.NONE
-            : scopeService.getValidManualTargetsFromScopeAndGlobalState(
-                workflowId, stepTemplate.getId());
+        externalInjector
+            ? scopeService.getValidManualTargetsFromScopeAndGlobalState(
+                workflowId, stepTemplate.getId())
+            : ScopeService.ManualTargets.NONE;
 
     // Deduplicate assets that may appear via several scope rules or manual values
     Map<String, Asset> uniqueAssets = new LinkedHashMap<>();
@@ -964,26 +974,28 @@ public class InjectExecutionStep implements ActionStep {
       return batches;
     }
 
-    Set<String> targetFeedingKeys = getTargetFeedingKeys(batches, stepTemplate);
+    Set<String> overwrittenKeys = externalInjector ? CHAINING_TARGET_CONTENT_KEYS : Set.of();
 
     // For each condition batch, produce one new batch per target (asset or IP).
     // Each batch becomes one READY step -> one inject -> one execution unit.
     // The target is embedded in the inputString under "_target" so that ready() can
     // persist it into step.data, and getInjectFromDataStep() can apply it at run time.
-    List<ConditionService.ExecutionBatch> expanded = new ArrayList<>();
+    // Keyed by hash: combinations differing only by an overwritten input are one execution, and
+    // must not take two rate-limit slots.
+    Map<String, ConditionService.ExecutionBatch> expanded = new LinkedHashMap<>();
     for (ConditionService.ExecutionBatch batch : batches) {
-      String keptInputs = hashInputsKeptByExpansion(batch, targetFeedingKeys);
+      String keptInputs = hashInputsKeptByExpansion(batch, overwrittenKeys);
 
       // One batch per asset (denylist already applied by ScopeService)
       for (Asset asset : uniqueAssets.values()) {
         JsonObject target = new JsonObject();
         target.addProperty("type", "ASSET");
         target.addProperty("assetId", asset.getId());
-        expanded.add(
+        String hash = perTargetHash(keptInputs, asset.getId());
+        expanded.putIfAbsent(
+            hash,
             new ConditionService.ExecutionBatch(
-                addTargetToInput(batch.inputString(), target),
-                batch.usedMappers(),
-                perTargetHash(keptInputs, asset.getId())));
+                addTargetToInput(batch.inputString(), target), batch.usedMappers(), hash));
       }
 
       // One batch per manual data
@@ -995,39 +1007,31 @@ public class InjectExecutionStep implements ActionStep {
         JsonObject target = new JsonObject();
         target.addProperty("type", "MANUAL");
         target.addProperty("manual", manualTarget);
-        expanded.add(
+        String hash = perTargetHash(keptInputs, manualTarget);
+        expanded.putIfAbsent(
+            hash,
             new ConditionService.ExecutionBatch(
-                addTargetToInput(batch.inputString(), target),
-                batch.usedMappers(),
-                perTargetHash(keptInputs, manualTarget)));
+                addTargetToInput(batch.inputString(), target), batch.usedMappers(), hash));
       }
     }
-    return expanded;
-  }
-
-  /** Content keys of the batches' mappers that feed a target field, overridden by expansion. */
-  private Set<String> getTargetFeedingKeys(
-      List<ConditionService.ExecutionBatch> batches, Step stepTemplate) {
-    return batches.stream()
-        .flatMap(batch -> batch.usedMappers().stream())
-        .map(Condition::getKey)
-        .filter(Objects::nonNull)
-        .distinct()
-        .filter(key -> stepTargetingService.feedsTechnicalTarget(stepTemplate, key))
-        .collect(Collectors.toSet());
+    return List.copyOf(expanded.values());
   }
 
   /**
-   * Hash of the mapper values of a batch that the expansion keeps, or {@code null} when it keeps
-   * none (no mapper, or only target-feeding ones).
+   * Hash of the mapper values of a batch that the expansion keeps: the batch combo hash when it
+   * overwrites none, so a step keeps the hashes it already committed; else the hash of the other
+   * mapper values, or {@code null} when none is left.
    */
   private String hashInputsKeptByExpansion(
-      ConditionService.ExecutionBatch batch, Set<String> targetFeedingKeys) {
-    Map<String, String> kept = new HashMap<>();
+      ConditionService.ExecutionBatch batch, Set<String> overwrittenKeys) {
     List<Condition> mappers = batch.usedMappers();
+    if (mappers.stream().noneMatch(m -> overwrittenKeys.contains(Objects.toString(m.getKey())))) {
+      return batch.hash();
+    }
+    Map<String, String> kept = new HashMap<>();
     for (int i = 0; i < mappers.size(); i++) {
       Condition mapper = mappers.get(i);
-      if (!targetFeedingKeys.contains(mapper.getKey())) {
+      if (!overwrittenKeys.contains(Objects.toString(mapper.getKey()))) {
         kept.put("mapper#" + i, mapper.getKey() + "=" + mapper.getValue());
       }
     }
