@@ -12,7 +12,10 @@ import io.openaev.rest.atomic_testing.form.*;
 import io.openaev.rest.document.form.RelatedEntityOutput;
 import io.openaev.rest.inject.output.InjectOutput;
 import io.openaev.rest.inject.output.InjectSimple;
+import io.openaev.rest.settings.PreviewFeature;
+import io.openaev.service.InjectExpectationUtils;
 import io.openaev.service.InjectVisibleStatusService;
+import io.openaev.service.PreviewFeatureService;
 import io.openaev.utils.InjectExpectationResultUtils;
 import io.openaev.utils.InjectUtils;
 import io.openaev.utils.TargetType;
@@ -42,6 +45,7 @@ public class InjectMapper {
   private final HealthCheckUtils healthCheckUtils;
   private final ObjectMapper mapper;
   private final InjectVisibleStatusService injectVisibleStatusService;
+  private final PreviewFeatureService previewFeatureService;
 
   /**
    * Converts an inject to a result overview output containing full execution details.
@@ -70,6 +74,11 @@ public class InjectMapper {
         primaryExpectations.isEmpty()
             ? new ArrayList<>(inject.getExpectations())
             : primaryExpectations;
+    if (previewFeatureService.isFeatureEnabled(PreviewFeature.MARKING)) {
+      expectationsForScoring =
+          InjectExpectationUtils.recomputeGroupScoresFromOwnChildren(
+              expectationsForScoring, new ArrayList<>(inject.getExpectations()));
+    }
     List<HealthCheck> contentChecks = healthCheckUtils.runContentChecks(inject);
 
     return InjectResultOverviewOutput.builder()
