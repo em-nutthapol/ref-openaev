@@ -962,7 +962,7 @@ public class InjectExecutionStep implements ActionStep {
     ScopeService.ManualTargets manualTargets =
         externalInjector
             ? scopeService.getValidManualTargetsFromScopeAndGlobalState(
-                workflowId, stepTemplate.getId())
+                workflowId, stepTemplate.getId(), !stepTemplate.getConditions().isEmpty())
             : ScopeService.ManualTargets.NONE;
 
     // Deduplicate assets that may appear via several scope rules or manual values

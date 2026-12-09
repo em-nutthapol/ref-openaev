@@ -93,7 +93,7 @@ class ScopeManualTargetEndpointTenantTest extends IntegrationTest {
 
     // Act
     ScopeService.ManualTargets targets =
-        scopeService.getValidManualTargetsFromScopeAndGlobalState(workflowId, "no-step");
+        scopeService.getValidManualTargetsFromScopeAndGlobalState(workflowId, "no-step", true);
 
     // Assert
     assertThat(targets.endpoints()).extracting(Asset::getId).containsExactly(endpointInA);

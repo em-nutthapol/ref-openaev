@@ -4,6 +4,7 @@ import static io.openaev.database.model.InjectorContract.AVAILABLE_EXPECTATIONS;
 import static io.openaev.database.model.InjectorContract.IS_PREDEFINED_EXPECTATION;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -159,7 +160,7 @@ public class InjectExecutionStepTest extends IntegrationTest {
     doReturn(List.of(savedAsset)).when(scopeService).getValidAssets(any());
     doReturn(ScopeService.ManualTargets.NONE)
         .when(scopeService)
-        .getValidManualTargetsFromScopeAndGlobalState(any(), any());
+        .getValidManualTargetsFromScopeAndGlobalState(any(), any(), anyBoolean());
 
     injectInputJson =
         """
@@ -256,7 +257,7 @@ public class InjectExecutionStepTest extends IntegrationTest {
                 List.of(),
                 List.of("192.168.10.0/26", "192.168.10.1", "192.168.10.2", "example.org")))
         .when(scopeService)
-        .getValidManualTargetsFromScopeAndGlobalState(eq("workflow-1"), any());
+        .getValidManualTargetsFromScopeAndGlobalState(eq("workflow-1"), any(), anyBoolean());
 
     Step stepTemplate = new Step();
 
@@ -306,7 +307,7 @@ public class InjectExecutionStepTest extends IntegrationTest {
     doReturn(List.of()).when(scopeService).getValidAssets("workflow-1");
     doReturn(new ScopeService.ManualTargets(List.of(), List.of(values)))
         .when(scopeService)
-        .getValidManualTargetsFromScopeAndGlobalState(eq("workflow-1"), any());
+        .getValidManualTargetsFromScopeAndGlobalState(eq("workflow-1"), any(), anyBoolean());
   }
 
   private static Set<String> hashesOf(List<ConditionService.ExecutionBatch> batches) {
@@ -323,13 +324,13 @@ public class InjectExecutionStepTest extends IntegrationTest {
     doReturn(List.of()).when(scopeService).getValidAssets("workflow-1");
     doReturn(new ScopeService.ManualTargets(List.of(), List.of("10.0.0.1")))
         .when(scopeService)
-        .getValidManualTargetsFromScopeAndGlobalState(eq("workflow-1"), any());
+        .getValidManualTargetsFromScopeAndGlobalState(eq("workflow-1"), any(), anyBoolean());
     List<ConditionService.ExecutionBatch> firstRound =
         injectExecutionStep.expandTargetBatches(
             List.of(mapperBatch("targets", "1.1.1.1")), workflowRun, stepTemplate);
     doReturn(new ScopeService.ManualTargets(List.of(), List.of("10.0.0.1", "10.0.0.2")))
         .when(scopeService)
-        .getValidManualTargetsFromScopeAndGlobalState(eq("workflow-1"), any());
+        .getValidManualTargetsFromScopeAndGlobalState(eq("workflow-1"), any(), anyBoolean());
 
     // Act
     List<ConditionService.ExecutionBatch> secondRound =
@@ -351,7 +352,7 @@ public class InjectExecutionStepTest extends IntegrationTest {
     doReturn(List.of()).when(scopeService).getValidAssets("workflow-1");
     doReturn(new ScopeService.ManualTargets(List.of(), List.of("10.0.0.1")))
         .when(scopeService)
-        .getValidManualTargetsFromScopeAndGlobalState(eq("workflow-1"), any());
+        .getValidManualTargetsFromScopeAndGlobalState(eq("workflow-1"), any(), anyBoolean());
 
     // Act
     List<ConditionService.ExecutionBatch> expanded =
@@ -432,7 +433,8 @@ public class InjectExecutionStepTest extends IntegrationTest {
 
     // Assert
     assertEquals(Set.of("targets=a:endpoint-1", "targets=b:endpoint-1"), hashesOf(expanded));
-    verify(scopeService, never()).getValidManualTargetsFromScopeAndGlobalState(any(), any());
+    verify(scopeService, never())
+        .getValidManualTargetsFromScopeAndGlobalState(any(), any(), anyBoolean());
   }
 
   @Test
@@ -446,7 +448,7 @@ public class InjectExecutionStepTest extends IntegrationTest {
     doReturn(List.of(scoped)).when(scopeService).getValidAssets("workflow-1");
     doReturn(new ScopeService.ManualTargets(List.of(scoped, resolved), List.of("10.0.0.9")))
         .when(scopeService)
-        .getValidManualTargetsFromScopeAndGlobalState(eq("workflow-1"), any());
+        .getValidManualTargetsFromScopeAndGlobalState(eq("workflow-1"), any(), anyBoolean());
 
     // Act
     List<ConditionService.ExecutionBatch> expanded =
@@ -495,7 +497,8 @@ public class InjectExecutionStepTest extends IntegrationTest {
     // Assert
     assertSame(batches, expanded);
     verify(scopeService, never()).getValidAssets(any());
-    verify(scopeService, never()).getValidManualTargetsFromScopeAndGlobalState(any(), any());
+    verify(scopeService, never())
+        .getValidManualTargetsFromScopeAndGlobalState(any(), any(), anyBoolean());
   }
 
   @Test

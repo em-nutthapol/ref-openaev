@@ -333,11 +333,15 @@ public class ScopeService {
    * or one of its subdomains and no denylist rule excludes the endpoint: the step then targets the
    * endpoint, not the raw value.
    *
+   * <p>A step that listens to no event (a root step) takes the scope rules only: the values other
+   * steps add to the pool later never re-run it.
+   *
    * @param workflowId the workflow run
    * @param stepTemplateId the step template being expanded
+   * @param withPoolValues whether the values of the global pool are targets too
    */
   public ManualTargets getValidManualTargetsFromScopeAndGlobalState(
-      String workflowId, String stepTemplateId) {
+      String workflowId, String stepTemplateId, boolean withPoolValues) {
     List<WorkflowScopeRule> allRules = workflowScopeRuleRepository.findAllByWorkflowId(workflowId);
 
     PrimitiveValidationContext context =
@@ -393,18 +397,23 @@ public class ScopeService {
     }
 
     // 2. Add non-denied global state IPs (appended after rule targets)
-    Set<String> producedByStep =
-        workflowStateService.getProducedTargets(stepTemplateId, workflowId);
-    getPoolValues(workflowId, PrimitiveType.IPv4, PrimitiveType.IPv6).stream()
-        .filter(ip -> !producedByStep.contains(ip))
-        .filter(ip -> !PrimitiveValueValidator.isIpDeniedByScope(ip, context))
-        .forEach(validTargets::add);
+    Set<String> candidates;
+    if (withPoolValues) {
+      Set<String> producedByStep =
+          workflowStateService.getProducedTargets(stepTemplateId, workflowId);
+      getPoolValues(workflowId, PrimitiveType.IPv4, PrimitiveType.IPv6).stream()
+          .filter(ip -> !producedByStep.contains(ip))
+          .filter(ip -> !PrimitiveValueValidator.isIpDeniedByScope(ip, context))
+          .forEach(validTargets::add);
+      candidates = new LinkedHashSet<>(validTargets);
+      getPoolValues(workflowId, PrimitiveType.Domain, PrimitiveType.Host).stream()
+          .filter(name -> !producedByStep.contains(name))
+          .forEach(candidates::add);
+    } else {
+      candidates = new LinkedHashSet<>(validTargets);
+    }
 
     // 3. Values matching an in-scope endpoint target that endpoint
-    Set<String> candidates = new LinkedHashSet<>(validTargets);
-    getPoolValues(workflowId, PrimitiveType.Domain, PrimitiveType.Host).stream()
-        .filter(name -> !producedByStep.contains(name))
-        .forEach(candidates::add);
     List<Endpoint> endpoints = getInScopeEndpoints(allRules, candidates);
     List<String> values =
         validTargets.stream()

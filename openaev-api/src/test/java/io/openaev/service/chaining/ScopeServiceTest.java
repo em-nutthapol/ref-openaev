@@ -3,6 +3,7 @@ package io.openaev.service.chaining;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -249,7 +250,9 @@ class ScopeServiceTest {
         .thenReturn(List.of(allowlistRule(ScopeRuleValueType.IP_SUBNET, "192.168.10.0/26")));
 
     List<String> result =
-        scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID).values();
+        scopeService
+            .getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID, true)
+            .values();
 
     assertThat(result).hasSize(62);
     assertThat(result).contains("192.168.10.1", "192.168.10.62");
@@ -263,7 +266,9 @@ class ScopeServiceTest {
         .thenReturn(List.of(allowlistRule(ScopeRuleValueType.IP_SUBNET, "67.205.128.0/18")));
 
     List<String> result =
-        scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID).values();
+        scopeService
+            .getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID, true)
+            .values();
 
     assertThat(result).isEmpty();
   }
@@ -278,7 +283,9 @@ class ScopeServiceTest {
                 denylistRule(ScopeRuleValueType.IP, "192.168.10.2")));
 
     List<String> result =
-        scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID).values();
+        scopeService
+            .getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID, true)
+            .values();
 
     assertThat(result).containsExactly("192.168.10.1");
   }
@@ -293,7 +300,9 @@ class ScopeServiceTest {
                 denylistRule(ScopeRuleValueType.IP_SUBNET, "192.168.10.4/30")));
 
     List<String> result =
-        scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID).values();
+        scopeService
+            .getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID, true)
+            .values();
 
     assertThat(result).containsExactly("192.168.10.1", "192.168.10.2", "192.168.10.3");
   }
@@ -339,7 +348,7 @@ class ScopeServiceTest {
 
       // Act
       ScopeService.ManualTargets targets =
-          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID);
+          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID, true);
 
       // Assert
       assertThat(targets.endpoints()).containsExactly(byIp, byHostname);
@@ -363,12 +372,29 @@ class ScopeServiceTest {
 
       // Act
       ScopeService.ManualTargets targets =
-          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID);
+          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID, true);
 
       // Assert
       assertThat(targets.endpoints()).isEmpty();
       assertThat(targets.values()).containsExactly("filigran.io");
       assertThat(lookedUpValues()).containsExactly("filigran.io");
+    }
+
+    @Test
+    @DisplayName("given a step that listens to no event, should take the scope rules only")
+    void given_stepWithoutPoolValues_should_ignoreThePool() {
+      // Arrange
+      when(workflowScopeRuleRepository.findAllByWorkflowId(WORKFLOW_ID))
+          .thenReturn(List.of(allowlistRule(ScopeRuleValueType.DOMAIN, "filigran.io")));
+
+      // Act
+      ScopeService.ManualTargets targets =
+          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID, false);
+
+      // Assert
+      assertThat(targets.values()).containsExactly("filigran.io");
+      assertThat(lookedUpValues()).containsExactly("filigran.io");
+      verify(workflowStateService, never()).getGlobalInputValues(any(), any());
     }
 
     @Test
@@ -396,7 +422,7 @@ class ScopeServiceTest {
 
       // Act
       ScopeService.ManualTargets targets =
-          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID);
+          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID, true);
 
       // Assert
       assertThat(targets.endpoints()).isEmpty();
@@ -416,7 +442,7 @@ class ScopeServiceTest {
 
       // Act
       ScopeService.ManualTargets targets =
-          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID);
+          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID, true);
 
       // Assert
       assertThat(targets.endpoints()).containsExactly(apex);
@@ -435,7 +461,7 @@ class ScopeServiceTest {
 
       // Act
       ScopeService.ManualTargets targets =
-          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID);
+          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID, true);
 
       // Assert
       assertThat(targets.endpoints()).isEmpty();
@@ -452,7 +478,7 @@ class ScopeServiceTest {
 
       // Act
       ScopeService.ManualTargets targets =
-          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID);
+          scopeService.getValidManualTargetsFromScopeAndGlobalState(WORKFLOW_ID, STEP_ID, true);
 
       // Assert
       assertThat(targets.endpoints()).isEmpty();
