@@ -2,17 +2,15 @@ package io.openaev.rest.finding;
 
 import static io.openaev.helper.StreamHelper.fromIterable;
 import static io.openaev.utils.pagination.PaginationUtils.buildPaginationJPA;
+import static io.openaev.utils.pagination.SearchPaginationInputMapper.translateFields;
 import static io.openaev.utils.pagination.SearchPaginationInputMapper.withoutFilter;
 import static org.springframework.util.StringUtils.hasText;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.openaev.context.TxCtx;
 import io.openaev.database.model.*;
-import io.openaev.database.repository.AssetRepository;
 import io.openaev.database.repository.FindingRepository;
 import io.openaev.database.repository.FindingRepository.FindingCountRow;
-import io.openaev.database.repository.TeamRepository;
-import io.openaev.database.repository.UserRepository;
 import io.openaev.database.specification.FindingSpecification;
 import io.openaev.finding.identity.DetectedFinding;
 import io.openaev.finding.identity.LocationIdentity;
@@ -31,6 +29,11 @@ import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Root;
 import jakarta.validation.constraints.NotNull;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -51,15 +54,25 @@ import org.springframework.transaction.annotation.Transactional;
 public class FindingService {
 
   private static final String HOST = "host";
+
+  /** Optional on every object output: when the source itself observed the finding (ISO 8601). */
+  public static final String OBSERVED_AT = "observed_at";
+
+  /** Optional on every object output: {@code active} (default) or {@code passive}. */
+  public static final String OBSERVATION = "observation";
+
   private static final String TYPE_FILTER = "finding_type";
 
   private final EntityManager entityManager;
+
+  /** Former filter keys, still accepted by the search and the notification triggers. */
+  public static final Map<String, String> RENAMED_FILTER_KEYS =
+      Map.of("finding_assets", "finding_asset", "finding_users", "finding_user");
+
   private final FindingRepository findingRepository;
   private final FindingRecordingService findingRecordingService;
-  private final AssetRepository assetRepository;
-  private final TeamRepository teamRepository;
-  private final UserRepository userRepository;
   private final FindingAssetGroupFilterResolver assetGroupFilterResolver;
+  private final FindingTeamFilterResolver teamFilterResolver;
 
   // -- CRUD --
 
@@ -88,7 +101,10 @@ public class FindingService {
   public Page<Finding> searchFindings(
       @NotNull final Specification<Finding> scope,
       @NotNull final SearchPaginationInput searchPaginationInput) {
-    SearchPaginationInput input = this.assetGroupFilterResolver.resolve(searchPaginationInput);
+    SearchPaginationInput input =
+        this.teamFilterResolver.resolve(
+            this.assetGroupFilterResolver.resolve(
+                translateFields(searchPaginationInput, RENAMED_FILTER_KEYS)));
     return buildPaginationJPA(
         (specification, pageable) ->
             this.findingRepository.findAll(
@@ -238,10 +254,44 @@ public class FindingService {
         continue;
       }
       for (LocationIdentity location : locationExtractor.apply(node)) {
-        detections.add(detection(contractOutputContext, value, location));
+        detections.add(
+            detection(contractOutputContext, value, location).toBuilder()
+                .observedAt(observedAtOf(node))
+                .observation(observationOf(node))
+                .build());
       }
     }
     return detections;
+  }
+
+  /**
+   * The source's own observation time of an output entry, null when absent or not ISO 8601 (the
+   * inject's date is then used). A time without offset is read as UTC: Shodan writes its crawl
+   * {@code timestamp} that way.
+   */
+  static Instant observedAtOf(JsonNode node) {
+    JsonNode observedAt = node == null ? null : node.get(OBSERVED_AT);
+    if (observedAt == null || !observedAt.isTextual() || !hasText(observedAt.asText())) {
+      return null;
+    }
+    String text = observedAt.asText().strip();
+    try {
+      return OffsetDateTime.parse(text).toInstant();
+    } catch (DateTimeParseException withoutOffset) {
+      try {
+        return LocalDateTime.parse(text).toInstant(ZoneOffset.UTC);
+      } catch (DateTimeParseException notIso) {
+        log.warn("Ignoring {} that is not ISO 8601: {}", OBSERVED_AT, text);
+        return null;
+      }
+    }
+  }
+
+  /** How an output entry was observed: passive only when it says so. */
+  static FindingObservation observationOf(JsonNode node) {
+    JsonNode observation = node == null ? null : node.get(OBSERVATION);
+    return FindingObservation.fromOutput(
+        observation == null || !observation.isTextual() ? null : observation.asText());
   }
 
   private static DetectedFinding detection(
@@ -294,11 +344,9 @@ public class FindingService {
   }
 
   /**
-   * The number of findings and affected assets per upper-cased value of the given type, for the XTM
-   * counterpart lookup facts.
+   * The number of findings and affected assets per CVE id, for the XTM counterpart lookup facts.
    */
-  public List<FindingCountRow> countFindingsByTypeAndValueIn(
-      ContractOutputType type, Collection<String> values) {
-    return findingRepository.countFindingsByTypeAndValueIn(type, values);
+  public List<FindingCountRow> countCveFindingsByIdIn(Collection<String> cveIds) {
+    return findingRepository.countCveFindingsByIdIn(cveIds);
   }
 }
