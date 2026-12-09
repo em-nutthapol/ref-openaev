@@ -59,7 +59,9 @@ const normalize = key => key.toUpperCase().replace(/[-_.]/g, '');
 
 function keyError(key, value) {
   if (key === 'SPRING_PROFILES_ACTIVE') {
-    return PROFILES.test(value) ? null : 'SPRING_PROFILES_ACTIVE must be comma-separated profile names';
+    return PROFILES.test(value) && VALUE.test(value)
+      ? null
+      : 'SPRING_PROFILES_ACTIVE must be comma-separated profile names, 256 characters at most';
   }
   if (!KEY.test(key)) return 'only SPRING_PROFILES_ACTIVE and OPENAEV_* keys in capitals are allowed';
   const normalized = normalize(key);
@@ -100,8 +102,9 @@ function envId(env) {
 //   { state: 'invalid', errors, raw, end? }           marker without a valid block
 //   { state: 'valid', env, id, raw, end }             end: line index of the closing fence
 // Errors never quote the description, only line numbers and keys that passed the key pattern.
+// The status block written under the env block is ignored.
 function parseEnvBlock(body) {
-  const lines = (body || '').split(/\r?\n/);
+  const lines = (body || '').replace(STATUS_BLOCK, '').split(/\r?\n/);
   const marker = lines.findIndex(line => ENV_MARKER.test(line));
   if (marker < 0) return { state: 'missing' };
 
@@ -206,6 +209,9 @@ function statusLines(parsed, top) {
   if (!top) return null;
 
   const tag = `\`${top.sha.slice(0, 7)}\` · env \`${top.envId ?? 'unknown'}\``;
+  if (!top.envId) {
+    return [`❔ The variables of the latest deployment (\`${top.sha.slice(0, 7)}\`, ${top.state}) cannot be told.`];
+  }
   const same = top.envId === parsed.id;
   switch (top.state) {
     case 'success':
@@ -227,27 +233,42 @@ function statusLines(parsed, top) {
   }
 }
 
-// Replaces the status written under the env block, or removes it when lines is null
+// Replaces the status written under the env block, or removes it when lines is null. When the
+// block has no closing fence, the status goes above the marker line instead.
 function setEnvStatus(body, lines) {
   const eol = (body || '').includes('\r\n') ? '\r\n' : '\n';
   const without = (body || '').replace(STATUS_BLOCK, '');
   if (!lines) return without;
   const parsed = parseEnvBlock(without);
-  if (parsed.end === undefined) return without;
+  if (parsed.state === 'missing') return without;
   const all = without.split(/\r?\n/);
-  all.splice(parsed.end + 1, 0, STATUS_START, ...lines, STATUS_END);
+  const at = parsed.end === undefined ? all.findIndex(line => ENV_MARKER.test(line)) : parsed.end + 1;
+  all.splice(at, 0, STATUS_START, ...lines, STATUS_END);
   return all.join(eol);
 }
 
-// The env a deployment ran with. Deployments created before env blocks existed carry none and ran
-// with the defaults. A live deployment created by n8n without the env takes the one of the build
-// deployment of the same commit.
-function deploymentEnv(deployment, all) {
+// The env a deployment ran with, or null when it cannot be told. Deployments created before env
+// blocks existed carry none and ran with the defaults. A live deployment created by n8n without
+// the env takes the one of the build deployment it promoted: a build of the same commit created
+// after the previous live deployment of that commit and not superseded (inactive). Promotions of
+// a PR run one at a time in request order, so with none in that range it is the newest build.
+// all: the trusted deployments of the PR, newest first.
+async function deploymentEnv(deployment, all, latestState) {
   const own = deployment.payload?.env;
   if (own !== undefined) return validateEnv(own).length === 0 ? own : null;
-  const build = all.find(d => d.id < deployment.id && d.sha === deployment.sha && d.payload?.env !== undefined);
-  if (build) return validateEnv(build.payload.env).length === 0 ? build.payload.env : null;
-  return DEFAULT_ENV;
+  const sameSha = all.filter(d => d.id < deployment.id && d.sha === deployment.sha);
+  const builds = sameSha.filter(d => d.creator?.login === 'github-actions[bot]' && d.payload?.env !== undefined);
+  if (builds.length === 0) return DEFAULT_ENV;
+  const previousLive = sameSha.find(d => d.creator?.login !== 'github-actions[bot]');
+  let candidates = builds.filter(d => !previousLive || d.id > previousLive.id);
+  if (candidates.length === 0) candidates = builds.slice(0, 1);
+  const active = [];
+  for (const build of candidates) {
+    if ((await latestState(build)) !== 'inactive') active.push(build);
+  }
+  if (active.length === 0 || active.some(d => validateEnv(d.payload.env).length > 0)) return null;
+  const id = envId(active[0].payload.env);
+  return active.every(d => envId(d.payload.env) === id) ? active[0].payload.env : null;
 }
 
 // Latest deployment of the PR that is not inactive (superseded, retired or PR closed)
@@ -257,14 +278,15 @@ async function currentDeployment(github, owner, repo, prNumber) {
   });
   const deployments = data.filter(d =>
     TRUSTED_CREATORS.includes(d.creator?.login) && Number(d.payload?.pr_number) === prNumber && SHA.test(d.sha));
+  const latestStatus = async d => (await github.rest.repos.listDeploymentStatuses({
+    owner, repo, deployment_id: d.id, per_page: 1
+  })).data[0];
   for (const deployment of deployments) {
-    const { data: statuses } = await github.rest.repos.listDeploymentStatuses({
-      owner, repo, deployment_id: deployment.id, per_page: 1
-    });
-    const state = statuses[0]?.state ?? 'pending';
+    const status = await latestStatus(deployment);
+    const state = status?.state ?? 'pending';
     if (state === 'inactive') continue;
-    const env = deploymentEnv(deployment, deployments);
-    const logUrl = LOG_URL.test(statuses[0]?.log_url ?? '') ? statuses[0].log_url : null;
+    const env = await deploymentEnv(deployment, deployments, async d => (await latestStatus(d))?.state);
+    const logUrl = LOG_URL.test(status?.log_url ?? '') ? status.log_url : null;
     return { state, sha: deployment.sha, env, envId: env ? envId(env) : null, logUrl };
   }
   return null;

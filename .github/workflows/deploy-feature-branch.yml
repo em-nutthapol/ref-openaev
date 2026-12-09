@@ -232,6 +232,7 @@ jobs:
             let env = parsed.env;
             if (deploy && parsed.state === 'invalid') {
               deploy = false;
+              refresh = true;
               core.warning(`Invalid env block, unticking the Deployment box: ${parsed.errors.join('; ')}`);
               await updateBox(false);
             } else if (deploy && parsed.state === 'missing') {

@@ -233,6 +233,50 @@ test('currentDeployment takes the env of the build of the same commit, or the de
   assert.deepEqual((await fde.currentDeployment(legacy, 'o', 'r', 7)).env, fde.DEFAULT_ENV);
 });
 
+test('currentDeployment matches a live deployment with the build it promoted', async () => {
+  const live = id => deployment(id, 'Filigran-Automation', { pr_number: 7 });
+  const build = (id, env) => deployment(id, 'github-actions[bot]', { pr_number: 7, env });
+  const a = { OPENAEV_FOO: 'a' };
+  const b = { OPENAEV_FOO: 'b' };
+  const envOf = async (list, statuses) => (await fde.currentDeployment(fakeGithub(list, statuses), 'o', 'r', 7)).env;
+
+  // Env changed on the same commit after a deploy: the build after the previous live one
+  assert.deepEqual(await envOf([live(4), build(3, b), live(2), build(1, a)], { 4: [{ state: 'success' }] }), b);
+  // A superseded build is skipped
+  assert.deepEqual(await envOf([live(3), build(2, b), build(1, a)],
+    { 3: [{ state: 'success' }], 1: [{ state: 'inactive' }] }), b);
+  // Two requests in flight with different envs: cannot be told
+  assert.equal(await envOf([live(3), build(2, b), build(1, a)], { 3: [{ state: 'success' }] }), null);
+  // The later request promoted after the earlier one went live: the newest build
+  assert.deepEqual(await envOf([live(4), live(3), build(2, b), build(1, a)], { 4: [{ state: 'success' }] }), b);
+});
+
+test('status lines say when the live variables cannot be told', () => {
+  const parsed = fde.parseEnvBlock(section(DEFAULT_BLOCK));
+  const unknown = { state: 'success', sha: 'a'.repeat(40), env: null, envId: null, logUrl: null };
+  assert.match(fde.statusLines(parsed, unknown)[0], /^❔ /);
+});
+
+test('setEnvStatus writes the status above the marker of an unclosed block', () => {
+  const body = 'intro\nx <!-- feature-deploy-env -->\n```env\nOPENAEV_FOO=1';
+  const parsed = fde.parseEnvBlock(body);
+  const next = fde.setEnvStatus(body, fde.statusLines(parsed, null));
+  assert.match(next, /^intro\n<!-- feature-deploy-env-status -->\n❌ Not deployed/);
+  assert.deepEqual(fde.parseEnvBlock(next).errors, parsed.errors);
+  assert.equal(fde.setEnvStatus(next, null), body);
+});
+
+test('a status written between the marker and the block does not break it', () => {
+  const body = section(DEFAULT_BLOCK).replace('<!-- feature-deploy-env -->',
+    '<!-- feature-deploy-env -->\n<!-- feature-deploy-env-status -->\nold\n<!-- /feature-deploy-env-status -->');
+  assert.equal(fde.parseEnvBlock(body).state, 'valid');
+});
+
+test('rejects a too long profile list', () => {
+  const parsed = fde.parseEnvBlock(section([`SPRING_PROFILES_ACTIVE=${'a,'.repeat(130)}a`]));
+  assert.equal(parsed.state, 'invalid');
+});
+
 test('currentDeployment gives no env for a tampered payload', async () => {
   const github = fakeGithub([deployment(1, 'github-actions[bot]', { pr_number: 7, env: { JAVA_TOOL_OPTIONS: 'x' } })], {});
   const current = await fde.currentDeployment(github, 'o', 'r', 7);
