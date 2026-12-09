@@ -167,6 +167,7 @@ public class EndpointMapper {
   public EndpointTargetOutput toEndpointTargetOutput(Endpoint endpoint) {
     return EndpointTargetOutput.builder()
         .id(endpoint.getId())
+        .name(endpoint.getName())
         .hostname(endpoint.getHostname())
         .seenIp(endpoint.getSeenIp())
         .ips(
