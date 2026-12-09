@@ -96,6 +96,18 @@ public final class MigrationTestHelper {
     }
   }
 
+  /**
+   * Rewrites the table without its dead rows, for a test that depends on where rows sit on disk.
+   * The tests that commit for real leave free space behind them once their rows are deleted: a new
+   * row may then land on a lower page than the rows inserted before it, and autovacuum may truncate
+   * empty pages at the end of the table while a test counts them. Once compacted, the table has no
+   * free space before its last page and no free space map, so rows inserted next are appended in
+   * order. Needs an autocommit connection: {@code VACUUM} cannot run inside a transaction.
+   */
+  static void compact(Connection connection, String table) throws SQLException {
+    execute(connection, "VACUUM FULL " + table);
+  }
+
   static int backendPid(Connection connection) throws SQLException {
     try (PreparedStatement statement = connection.prepareStatement("SELECT pg_backend_pid()");
         ResultSet resultSet = statement.executeQuery()) {
