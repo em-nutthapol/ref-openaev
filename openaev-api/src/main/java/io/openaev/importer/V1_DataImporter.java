@@ -63,6 +63,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.FlushModeType;
 import jakarta.validation.constraints.NotNull;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.time.Instant;
 import java.util.*;
 import java.util.function.Supplier;
@@ -72,6 +73,7 @@ import java.util.stream.StreamSupport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
+import org.apache.commons.io.FilenameUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.NoTransactionException;
 import org.springframework.transaction.annotation.Transactional;
@@ -86,7 +88,8 @@ public class V1_DataImporter implements Importer {
 
   // region variables
   @Resource protected ObjectMapper mapper;
-  private final FileService documentService;
+  private final FileService fileService;
+  private final DocumentService documentService;
   private final DocumentRepository documentRepository;
   private final TagRepository tagRepository;
   private final AttackPatternRepository attackPatternRepository;
@@ -1010,13 +1013,42 @@ public class V1_DataImporter implements Importer {
     // Scope the create/update decision to the write tenant: a lookup by target alone would match a
     // document with the same target in another tenant of the scope and re-link it here.
     Optional<Document> targetDocument =
-        this.documentRepository.findFirstByTargetAndTenantIdOrderByIdAsc(target, writeTenant);
+        this.documentService.findInTenantByTarget(target, writeTenant);
 
     if (targetDocument.isPresent()) {
       updateExistingDocument(nodeDoc, targetDocument.get(), savedExercise, savedScenario, baseIds);
+      return;
+    }
+    // The archive names the entry, not the stored file: the file takes the name of its bytes, as
+    // an uploaded document does, and a document of the write tenant with the same bytes is linked.
+    byte[] content = readEntry(entry);
+    FileFingerprint fingerprint = FileFingerprint.of(content, FilenameUtils.getExtension(target));
+    Optional<Document> sameContentDocument =
+        this.documentService.findInTenantByTarget(fingerprint.storageName(), writeTenant);
+    if (sameContentDocument.isPresent()) {
+      updateExistingDocument(
+          nodeDoc, sameContentDocument.get(), savedExercise, savedScenario, baseIds);
     } else {
       uploadNewDocument(
-          nodeDoc, entry, target, writeTenant, savedExercise, savedScenario, contentType, baseIds);
+          nodeDoc,
+          content,
+          fingerprint,
+          writeTenant,
+          savedExercise,
+          savedScenario,
+          contentType,
+          baseIds);
+    }
+  }
+
+  /** Reads the bytes of an entry and puts them back, for a later document of the same entry. */
+  private static byte[] readEntry(ImportEntry entry) {
+    try {
+      byte[] content = entry.getData().readAllBytes();
+      entry.setData(new ByteArrayInputStream(content));
+      return content;
+    } catch (IOException e) {
+      throw new ImportException(e);
     }
   }
 
@@ -1044,23 +1076,21 @@ public class V1_DataImporter implements Importer {
 
   private void uploadNewDocument(
       JsonNode nodeDoc,
-      ImportEntry entry,
-      String target,
+      byte[] content,
+      FileFingerprint fingerprint,
       String writeTenant,
       Exercise savedExercise,
       Scenario savedScenario,
       String contentType,
       Map<String, Base> baseIds) {
-    byte[] content;
     try {
-      content = entry.getData().readAllBytes();
       // Store the object under the write tenant, the same tenant the row below is attributed to, so
       // it is retrievable whatever the route of the request.
-      this.documentService.uploadFile(
+      this.fileService.uploadFile(
           writeTenant,
-          target,
+          fingerprint.storageName(),
           new ByteArrayInputStream(content),
-          entry.getContentLength(),
+          content.length,
           contentType);
     } catch (Exception e) {
       throw new ImportException(e);
@@ -1068,9 +1098,7 @@ public class V1_DataImporter implements Importer {
 
     Document document = new Document();
     document.setTenant(new Tenant(writeTenant));
-    document.setTarget(target);
-    // The zip names the stored file: it keeps its name, only its content hash is computed.
-    document.setContentHash(FileFingerprint.contentHashOf(content));
+    document.describeFile(fingerprint);
     document.setName(DocumentService.safeFileName(nodeDoc.get("document_name").textValue()));
     document.setDescription(nodeDoc.get("document_description").textValue());
     if (savedExercise != null) {
@@ -1795,20 +1823,25 @@ public class V1_DataImporter implements Importer {
                 }
                 injectRepository.addTeam(injectId, base.getId());
               });
-          // Documents
-          List<JsonNode> injectDocuments =
-              resolveJsonElements(injectNode, "inject_documents").toList();
-          injectDocuments.forEach(
-              jsonNode -> {
-                String docId = jsonNode.get("document_id").textValue();
-                if (hasText(docId) && baseIds.get(docId) != null) {
-                  String documentId = baseIds.get(docId).getId();
-                  boolean docAttached = jsonNode.get("document_attached").booleanValue();
-                  injectDocumentRepository.addInjectDoc(injectId, documentId, docAttached);
-                } else {
-                  log.warn("Missing document in the exercise_documents property");
-                }
-              });
+          // Documents: two entries with the same bytes resolve to one document, linked once and
+          // attached when one of its references is.
+          Map<String, Boolean> attachedByDocumentId = new LinkedHashMap<>();
+          resolveJsonElements(injectNode, "inject_documents")
+              .forEach(
+                  jsonNode -> {
+                    String docId = jsonNode.get("document_id").textValue();
+                    if (hasText(docId) && baseIds.get(docId) != null) {
+                      attachedByDocumentId.merge(
+                          baseIds.get(docId).getId(),
+                          jsonNode.get("document_attached").booleanValue(),
+                          Boolean::logicalOr);
+                    } else {
+                      log.warn("Missing document in the exercise_documents property");
+                    }
+                  });
+          attachedByDocumentId.forEach(
+              (documentId, attached) ->
+                  injectDocumentRepository.addInjectDoc(injectId, documentId, attached));
 
           // Define default AssetsGroup or Assets
           Optional<Inject> injectOpt = injectRepository.findById(injectId);
