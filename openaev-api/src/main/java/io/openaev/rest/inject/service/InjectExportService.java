@@ -2,6 +2,9 @@ package io.openaev.rest.inject.service;
 
 import static io.openaev.service.ImportService.EXPORT_ENTRY_ATTACHMENT;
 import static io.openaev.service.ImportService.EXPORT_ENTRY_EXERCISE;
+import static io.openaev.utils.ExportFileNameUtils.INJECTS_ENTRY;
+import static io.openaev.utils.ExportFileNameUtils.getDocumentEntryName;
+import static io.openaev.utils.ExportFileNameUtils.rewriteDocumentTargets;
 import static java.time.Instant.now;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -74,11 +77,12 @@ public class InjectExportService {
 
     ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
     ZipOutputStream zipExport = new ZipOutputStream(outputStream);
-    ZipEntry zipEntry = new ZipEntry("injects.json");
+    ZipEntry zipEntry = new ZipEntry(INJECTS_ENTRY);
     zipEntry.setComment(EXPORT_ENTRY_EXERCISE);
     zipExport.putNextEntry(zipEntry);
     ObjectNode exportNode = importExport.getObjectMapper().valueToTree(importExport);
     FileExportBase.dropForeignOrganizationReferences(exportNode, "inject");
+    rewriteDocumentTargets(exportNode);
     zipExport.write(
         importExport
             .getObjectMapper()
@@ -109,7 +113,7 @@ public class InjectExportService {
               Optional<InputStream> docStream = fileService.getFile(doc, owningTenantId);
               if (docStream.isPresent()) {
                 try {
-                  ZipEntry zipDoc = new ZipEntry(doc.getTarget());
+                  ZipEntry zipDoc = new ZipEntry(getDocumentEntryName(doc.getTarget()));
                   zipDoc.setComment(EXPORT_ENTRY_ATTACHMENT);
                   byte[] data = docStream.get().readAllBytes();
                   zipExport.putNextEntry(zipDoc);

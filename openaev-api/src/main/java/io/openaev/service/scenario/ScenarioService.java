@@ -8,6 +8,11 @@ import static io.openaev.helper.StreamHelper.iterableToSet;
 import static io.openaev.rest.scenario.utils.ScenarioUtils.handleCustomFilter;
 import static io.openaev.service.ImportService.EXPORT_ENTRY_ATTACHMENT;
 import static io.openaev.service.ImportService.EXPORT_ENTRY_SCENARIO;
+import static io.openaev.utils.ExportFileNameUtils.SCENARIO_ENTRY;
+import static io.openaev.utils.ExportFileNameUtils.buildAttachmentHeader;
+import static io.openaev.utils.ExportFileNameUtils.buildZipFileName;
+import static io.openaev.utils.ExportFileNameUtils.getDocumentEntryName;
+import static io.openaev.utils.ExportFileNameUtils.rewriteDocumentTargets;
 import static io.openaev.utils.StringUtils.duplicateString;
 import static io.openaev.utils.constants.Constants.ARTICLES;
 import static io.openaev.utils.pagination.PaginationUtils.buildPaginationCriteriaBuilder;
@@ -1229,18 +1234,19 @@ public class ScenarioService {
               + ")";
     }
 
-    String zipName = (scenario.getName() + "_" + now().toString()) + "_" + infos + ".zip";
-    response.addHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + zipName);
+    String zipName = buildZipFileName(scenario.getName(), infos);
+    response.addHeader(HttpHeaders.CONTENT_DISPOSITION, buildAttachmentHeader(zipName));
     response.addHeader(HttpHeaders.CONTENT_TYPE, "application/zip");
     response.setStatus(HttpServletResponse.SC_OK);
     ZipOutputStream zipExport = new ZipOutputStream(response.getOutputStream());
-    ZipEntry zipEntry = new ZipEntry(scenario.getName() + ".json");
+    ZipEntry zipEntry = new ZipEntry(SCENARIO_ENTRY);
     zipEntry.setComment(EXPORT_ENTRY_SCENARIO);
     zipExport.putNextEntry(zipEntry);
     ObjectNode exportNode = objectMapper.valueToTree(scenarioFileExport);
     FileExportBase.dropForeignOrganizationReferences(exportNode, "scenario");
     workflowExportInitializer.enrichWorkflowDataForExport(
         exportNode, "scenario_workflow", objectMapper, scenario.getTenant().getId());
+    rewriteDocumentTargets(exportNode);
     zipExport.write(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(exportNode));
     zipExport.closeEntry();
     // Add the documents
@@ -1257,7 +1263,7 @@ public class ScenarioService {
                       doc, scenario.getTenant() == null ? null : scenario.getTenant().getId());
               if (docStream.isPresent()) {
                 try {
-                  ZipEntry zipDoc = new ZipEntry(doc.getTarget());
+                  ZipEntry zipDoc = new ZipEntry(getDocumentEntryName(doc.getTarget()));
                   zipDoc.setComment(EXPORT_ENTRY_ATTACHMENT);
                   byte[] data = docStream.get().readAllBytes();
                   zipExport.putNextEntry(zipDoc);

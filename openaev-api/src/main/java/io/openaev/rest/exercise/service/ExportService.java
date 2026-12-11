@@ -2,7 +2,10 @@ package io.openaev.rest.exercise.service;
 
 import static io.openaev.service.ImportService.EXPORT_ENTRY_ATTACHMENT;
 import static io.openaev.service.ImportService.EXPORT_ENTRY_EXERCISE;
-import static java.time.Instant.now;
+import static io.openaev.utils.ExportFileNameUtils.EXERCISE_ENTRY;
+import static io.openaev.utils.ExportFileNameUtils.buildZipFileName;
+import static io.openaev.utils.ExportFileNameUtils.getDocumentEntryName;
+import static io.openaev.utils.ExportFileNameUtils.rewriteDocumentTargets;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -72,7 +75,7 @@ public class ExportService {
                   : "no_variable_values")
               + ")";
     }
-    return (exercise.getName() + "_" + now().toString()) + "_" + infos + ".zip";
+    return buildZipFileName(exercise.getName(), infos);
   }
 
   public byte[] exportExerciseToZip(
@@ -131,7 +134,7 @@ public class ExportService {
 
     ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
     ZipOutputStream zipExport = new ZipOutputStream(outputStream);
-    ZipEntry zipEntry = new ZipEntry(exercise.getName() + ".json");
+    ZipEntry zipEntry = new ZipEntry(EXERCISE_ENTRY);
     zipEntry.setComment(EXPORT_ENTRY_EXERCISE);
     zipExport.putNextEntry(zipEntry);
     ObjectNode exportNode = importExport.getObjectMapper().valueToTree(importExport);
@@ -141,6 +144,7 @@ public class ExportService {
         "exercise_workflow",
         importExport.getObjectMapper(),
         exercise.getTenant().getId());
+    rewriteDocumentTargets(exportNode);
     zipExport.write(
         importExport
             .getObjectMapper()
@@ -162,7 +166,7 @@ public class ExportService {
                       doc, exercise.getTenant() == null ? null : exercise.getTenant().getId());
               if (docStream.isPresent()) {
                 try {
-                  ZipEntry zipDoc = new ZipEntry(doc.getTarget());
+                  ZipEntry zipDoc = new ZipEntry(getDocumentEntryName(doc.getTarget()));
                   zipDoc.setComment(EXPORT_ENTRY_ATTACHMENT);
                   byte[] data = docStream.get().readAllBytes();
                   zipExport.putNextEntry(zipDoc);
