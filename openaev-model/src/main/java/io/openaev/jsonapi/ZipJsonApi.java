@@ -3,6 +3,7 @@ package io.openaev.jsonapi;
 import static java.time.format.DateTimeFormatter.ofPattern;
 
 import io.openaev.database.model.Base;
+import io.openaev.service.ArchiveImportLimiter;
 import io.openaev.service.ZipJsonService;
 import java.io.IOException;
 import java.time.ZonedDateTime;
@@ -27,6 +28,7 @@ public class ZipJsonApi<T extends Base> {
 
   private final GenericJsonApiExporter exporter;
   private final ZipJsonService<T> zipJsonService;
+  private final ArchiveImportLimiter importLimiter;
 
   // -- EXPORT --
 
@@ -70,7 +72,8 @@ public class ZipJsonApi<T extends Base> {
 
   /** The root type of the document that {@code handleImport} would import from this file. */
   public String readRootType(MultipartFile file) throws IOException {
-    return this.zipJsonService.readRootType(file.getBytes());
+    importLimiter.admitImport();
+    return this.zipJsonService.readRootType(file.getInputStream());
   }
 
   public ZipJsonService.ImportOutput<T> handleImport(
@@ -93,8 +96,9 @@ public class ZipJsonApi<T extends Base> {
       String writeTenantId,
       ImportTypes types)
       throws IOException {
+    importLimiter.admitImport();
     return this.zipJsonService.handleImport(
-        file.getBytes(),
+        file.getInputStream(),
         nameAttributeKey,
         includeOptions,
         sanityCheck,

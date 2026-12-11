@@ -1,6 +1,7 @@
 package io.openaev.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.openaev.service.ImportService.EntryKind;
@@ -15,11 +16,17 @@ import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.util.unit.DataSize;
 
 @DisplayName("ImportService kind of an archive entry, told from the entry itself")
 class ImportServiceEntryTypeTest {
 
+  private static final int MAX_ENTRY_BYTES = 1024;
+
   private final ObjectMapper mapper = new ObjectMapper();
+  private final ImportArchiveReader archiveReader =
+      new ImportArchiveReader(
+          DataSize.ofBytes(MAX_ENTRY_BYTES), DataSize.ofBytes(4L * MAX_ENTRY_BYTES), 16);
 
   private static byte[] bytes(String content) {
     return content.getBytes(StandardCharsets.UTF_8);
@@ -40,7 +47,10 @@ class ImportServiceEntryTypeTest {
   void exportJsonIsTheExport() {
     EntryKind kind =
         ImportService.inferEntryKind(
-            "My scenario.json", bytes("{\"export_version\": 1, \"scenario_name\": \"x\"}"), mapper);
+            "My scenario.json",
+            bytes("{\"export_version\": 1, \"scenario_name\": \"x\"}"),
+            mapper,
+            archiveReader.newBudget());
 
     assertThat(kind).isEqualTo(EntryKind.EXPORT);
   }
@@ -49,7 +59,8 @@ class ImportServiceEntryTypeTest {
   @DisplayName("The JSON extension is matched whatever its case")
   void jsonExtensionIsCaseInsensitive() {
     EntryKind kind =
-        ImportService.inferEntryKind("injects.JSON", bytes("{\"export_version\": 1}"), mapper);
+        ImportService.inferEntryKind(
+            "injects.JSON", bytes("{\"export_version\": 1}"), mapper, archiveReader.newBudget());
 
     assertThat(kind).isEqualTo(EntryKind.EXPORT);
   }
@@ -59,7 +70,10 @@ class ImportServiceEntryTypeTest {
   void jsonWithoutExportVersionIsAnAttachment() {
     EntryKind kind =
         ImportService.inferEntryKind(
-            "documents/config.json", bytes("{\"key\": \"value\"}"), mapper);
+            "documents/config.json",
+            bytes("{\"key\": \"value\"}"),
+            mapper,
+            archiveReader.newBudget());
 
     assertThat(kind).isEqualTo(EntryKind.ATTACHMENT);
   }
@@ -67,9 +81,13 @@ class ImportServiceEntryTypeTest {
   @Test
   @DisplayName("A JSON array or invalid JSON stays an attachment")
   void jsonArrayOrInvalidJsonIsAnAttachment() {
-    assertThat(ImportService.inferEntryKind("list.json", bytes("[1, 2]"), mapper))
+    assertThat(
+            ImportService.inferEntryKind(
+                "list.json", bytes("[1, 2]"), mapper, archiveReader.newBudget()))
         .isEqualTo(EntryKind.ATTACHMENT);
-    assertThat(ImportService.inferEntryKind("broken.json", bytes("{not json"), mapper))
+    assertThat(
+            ImportService.inferEntryKind(
+                "broken.json", bytes("{not json"), mapper, archiveReader.newBudget()))
         .isEqualTo(EntryKind.ATTACHMENT);
   }
 
@@ -77,7 +95,8 @@ class ImportServiceEntryTypeTest {
   @DisplayName("A non-JSON file is an attachment")
   void nonJsonIsAnAttachment() {
     EntryKind kind =
-        ImportService.inferEntryKind("documents/report.pdf", bytes("%PDF-1.7"), mapper);
+        ImportService.inferEntryKind(
+            "documents/report.pdf", bytes("%PDF-1.7"), mapper, archiveReader.newBudget());
 
     assertThat(kind).isEqualTo(EntryKind.ATTACHMENT);
   }
@@ -87,7 +106,10 @@ class ImportServiceEntryTypeTest {
   void macOsMetadataIsAnAttachment() {
     EntryKind kind =
         ImportService.inferEntryKind(
-            "__MACOSX/._My scenario.json", bytes("{\"export_version\": 1}"), mapper);
+            "__MACOSX/._My scenario.json",
+            bytes("{\"export_version\": 1}"),
+            mapper,
+            archiveReader.newBudget());
 
     assertThat(kind).isEqualTo(EntryKind.ATTACHMENT);
   }
@@ -96,7 +118,8 @@ class ImportServiceEntryTypeTest {
   @DisplayName("A nested zip holding a payload.json is a payload archive")
   void nestedPayloadZipIsAPayloadArchive() throws IOException {
     EntryKind kind =
-        ImportService.inferEntryKind("My payload.zip", zipWith("payload.json"), mapper);
+        ImportService.inferEntryKind(
+            "My payload.zip", zipWith("payload.json"), mapper, archiveReader.newBudget());
 
     assertThat(kind).isEqualTo(EntryKind.PAYLOAD_ARCHIVE);
   }
@@ -104,9 +127,13 @@ class ImportServiceEntryTypeTest {
   @Test
   @DisplayName("A zip without payload.json, or an unreadable zip, stays an attachment")
   void otherZipIsAnAttachment() throws IOException {
-    assertThat(ImportService.inferEntryKind("documents/logs.zip", zipWith("log.txt"), mapper))
+    assertThat(
+            ImportService.inferEntryKind(
+                "documents/logs.zip", zipWith("log.txt"), mapper, archiveReader.newBudget()))
         .isEqualTo(EntryKind.ATTACHMENT);
-    assertThat(ImportService.inferEntryKind("documents/broken.zip", bytes("not a zip"), mapper))
+    assertThat(
+            ImportService.inferEntryKind(
+                "documents/broken.zip", bytes("not a zip"), mapper, archiveReader.newBudget()))
         .isEqualTo(EntryKind.ATTACHMENT);
   }
 
@@ -125,10 +152,34 @@ class ImportServiceEntryTypeTest {
     }
 
     try (ZipFile zip = new ZipFile(archive.toFile())) {
-      assertThat(ImportService.documentTargets(zip, mapper))
+      assertThat(ImportService.documentTargets(zip, mapper, archiveReader.newBudget()))
           .contains("a1b2.json", "c3d4.zip")
           .doesNotContain("ignored.pdf");
     }
+  }
+
+  @Test
+  @DisplayName("The first pass refuses a JSON entry past the entry limit")
+  void given_jsonEntryPastTheEntryLimit_should_refuseTheDocumentTargetsRead(@TempDir Path dir)
+      throws IOException {
+    // Arrange
+    Path archive = dir.resolve("export.zip");
+    try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+      putEntry(zip, "My scenario.json", "{\"export_version\": 1}" + " ".repeat(MAX_ENTRY_BYTES));
+    }
+
+    // Act
+    Throwable refused;
+    try (ZipFile zip = new ZipFile(archive.toFile())) {
+      refused =
+          catchThrowable(
+              () -> ImportService.documentTargets(zip, mapper, archiveReader.newBudget()));
+    }
+
+    // Assert
+    assertThat(refused)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining(String.valueOf(MAX_ENTRY_BYTES));
   }
 
   private static void putEntry(ZipOutputStream zip, String name, String content)
