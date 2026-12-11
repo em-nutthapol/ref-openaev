@@ -1,17 +1,13 @@
 package io.openaev.rest.attack_pattern.service;
 
-import static io.openaev.config.SessionHelper.currentUser;
-
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.openaev.api.attack_pattern.dto.AttackPatternCoverageOutput;
 import io.openaev.config.TenantWriteScopeResolver;
 import io.openaev.context.TxCtx;
 import io.openaev.database.model.*;
-import io.openaev.database.raw.RawUserAuth;
 import io.openaev.database.repository.AttackPatternRepository;
 import io.openaev.database.repository.ExerciseRepository;
-import io.openaev.database.repository.UserRepository;
 import io.openaev.ee.EnterpriseEditionService;
 import io.openaev.engine.api.StructuralHistogramRuntime;
 import io.openaev.engine.api.StructuralHistogramWidget;
@@ -20,11 +16,11 @@ import io.openaev.engine.facade.EngineService;
 import io.openaev.engine.query.EsSeries;
 import io.openaev.engine.query.EsSeriesData;
 import io.openaev.rest.attack_pattern.form.AttackPatternCreateInput;
+import io.openaev.rest.dashboard.DashboardService;
 import io.openaev.rest.exception.ElementNotFoundException;
 import io.openaev.telemetry.metric_collectors.AiMetricCollector;
 import io.openaev.utils.CustomDashboardTimeRange;
 import io.openaev.utils.SecurityCoverageUtils;
-import io.openaev.utils.mapper.RawUserAuthMapper;
 import io.openaev.xtmone.XtmOneClient;
 import io.openaev.xtmone.XtmOneConfig;
 import jakarta.annotation.Resource;
@@ -75,9 +71,8 @@ public class AttackPatternService {
   private final XtmOneConfig xtmOneConfig;
   private final XtmOneClient xtmOneClient;
   private final ExerciseRepository exerciseRepository;
-  private final UserRepository userRepository;
   private final EngineService engineService;
-  private final RawUserAuthMapper rawUserAuthMapper;
+  private final DashboardService dashboardService;
   private final AiMetricCollector aiMetricCollector;
 
   /**
@@ -197,9 +192,11 @@ public class AttackPatternService {
    * <p>Uses the very same Elasticsearch aggregation as the home {@code security-coverage} matrix: a
    * structural histogram on {@code base_attack_patterns_side} over the {@code expectation-inject}
    * documents, with one series per (PREVENTION|DETECTION|LOGGING) x (SUCCESS|FAILED) combination,
-   * evaluated through {@link EngineService#multiTermHistogram}. The query is tenant- and ACL-scoped
-   * automatically and, by default, spans every simulation - so the numbers match the home matrix.
+   * evaluated through {@link EngineService#multiTermHistogram}, in the scopes of {@link
+   * DashboardService#widgetScopes}, and by default spans every simulation - so the numbers match
+   * the home matrix.
    *
+   * @param caller the user the coverage is read for
    * @param latest when non-null and positive, restrict the aggregation to the latest N finished
    *     simulations by end date (capped at {@value #COVERAGE_LATEST_MAX}); when null, aggregate
    *     across all simulations like the home matrix
@@ -207,15 +204,13 @@ public class AttackPatternService {
    *     prevention, detection or logging result are excluded)
    */
   @Transactional(readOnly = true)
-  public List<AttackPatternCoverageOutput> getGlobalCoverage(TxCtx ctx, Integer latest) {
+  public List<AttackPatternCoverageOutput> getGlobalCoverage(
+      TxCtx ctx, User caller, Integer latest) {
     List<String> simulationIds = resolveLatestSimulationIds(latest);
     if (simulationIds != null && simulationIds.isEmpty()) {
       // latest scoping was requested but no finished simulation exists -> nothing to aggregate
       return List.of();
     }
-
-    RawUserAuth user =
-        rawUserAuthMapper.toRawUserAuth(userRepository.getUserWithAuth(currentUser().getId()));
 
     StructuralHistogramWidget widget = new StructuralHistogramWidget();
     widget.setField("base_attack_patterns_side");
@@ -229,7 +224,9 @@ public class AttackPatternService {
 
     List<EsSeries> series =
         engineService.multiTermHistogram(
-            ctx, user, new StructuralHistogramRuntime(widget, Map.of(), Map.of()));
+            ctx,
+            dashboardService.widgetScopes(ctx, caller),
+            new StructuralHistogramRuntime(widget, Map.of(), Map.of()));
 
     Map<String, Map<CoverageSeries, Long>> countsByAttackPattern = new HashMap<>();
     for (EsSeries serie : series) {
