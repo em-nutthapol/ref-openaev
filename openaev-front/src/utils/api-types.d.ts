@@ -11739,6 +11739,7 @@ export interface PlatformSettings {
     | "LOGGING_EXPECTATION"
     | "CATALOG"
     | "XTM_COUNTERPARTS"
+    | "OCTI_APPROVAL_SCENARIO_PROCESS"
   )[];
   /** True if the Tanium Executor is enabled */
   executor_tanium_enable?: boolean;
@@ -12154,6 +12155,7 @@ export interface PublicPlatformSettings {
     | "LOGGING_EXPECTATION"
     | "CATALOG"
     | "XTM_COUNTERPARTS"
+    | "OCTI_APPROVAL_SCENARIO_PROCESS"
   )[];
   /** Map of the messages to display on the screen by their level (the level available are DEBUG, INFO, WARN, ERROR, FATAL) */
   platform_banner_by_level?: Record<string, string[]>;
@@ -13410,6 +13412,16 @@ export interface SecretsProviderOutput {
   secrets_provider_name: string;
   /** @minLength 1 */
   secrets_provider_type: string;
+}
+
+export interface SecurityCoverageSettingsInput {
+  /** Whether the scenarios created from an automated OpenCTI Security Coverage wait for a Launch instead of starting on their own */
+  security_coverage_require_soc_approval: boolean;
+}
+
+export interface SecurityCoverageSettingsOutput {
+  /** Whether the rule applies: false without an Enterprise Edition license, even when the tenant turned it on */
+  security_coverage_require_soc_approval: boolean;
 }
 
 export interface SecurityPlatform {
