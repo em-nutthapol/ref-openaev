@@ -124,7 +124,8 @@ class InjectStatusServiceTest {
               eventPublisher,
               objectMapper,
               entityManager,
-              mock(io.openaev.service.finding.FindingRetestSettlement.class));
+              mock(io.openaev.service.finding.FindingRetestSettlement.class),
+              mock(org.springframework.beans.factory.ObjectProvider.class));
 
       // Two cleared agents are expected, the restricted one got its not-targeted trace at launch
       inject = new Inject();
@@ -318,7 +319,8 @@ class InjectStatusServiceTest {
                 eventPublisher,
                 objectMapper,
                 entityManager,
-                mock(io.openaev.service.finding.FindingRetestSettlement.class));
+                mock(io.openaev.service.finding.FindingRetestSettlement.class),
+                mock(org.springframework.beans.factory.ObjectProvider.class));
       }
 
       @Test
@@ -650,7 +652,8 @@ class InjectStatusServiceTest {
               eventPublisher,
               objectMapper,
               entityManager,
-              mock(io.openaev.service.finding.FindingRetestSettlement.class));
+              mock(io.openaev.service.finding.FindingRetestSettlement.class),
+              mock(org.springframework.beans.factory.ObjectProvider.class));
     }
 
     private Agent agent(String id) {

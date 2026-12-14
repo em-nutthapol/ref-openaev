@@ -177,7 +177,8 @@ class InjectServiceTest {
                 eventPublisher,
                 mapper,
                 entityManager,
-                mock(io.openaev.service.finding.FindingRetestSettlement.class)));
+                mock(io.openaev.service.finding.FindingRetestSettlement.class),
+                mock(org.springframework.beans.factory.ObjectProvider.class)));
     ReflectionTestUtils.setField(injectService, "mapper", mapper);
     ReflectionTestUtils.setField(injectService, "injectStatusService", injectStatusService);
     ReflectionTestUtils.setField(

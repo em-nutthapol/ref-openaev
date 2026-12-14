@@ -42,8 +42,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -67,6 +69,8 @@ public class InjectStatusService {
 
   private final EntityManager entityManager;
   private final FindingRetestSettlement findingRetestSettlement;
+  // A provider: InjectService depends on this service
+  private final ObjectProvider<InjectService> injectServiceProvider;
 
   private static final String NO_STATUS = "NONE";
   static final String LATE_REPORT_SUFFIX = "It reported later, see the next traces.";
@@ -275,7 +279,11 @@ public class InjectStatusService {
     // via execution_context_identifiers. When present the trace becomes target-scoped and surfaces
     // in the per-target execution view; when absent it stays global (agent-less, no identifiers).
     // Agent callbacks are already scoped by their agent: identifiers are ignored for them.
-    List<String> contextIdentifiers = agent == null ? input.getContextIdentifiers() : null;
+    List<String> contextIdentifiers =
+        agent == null
+            ? withoutAssetsHiddenFromLauncher(
+                injectStatus.getInject(), input.getContextIdentifiers())
+            : null;
 
     ExecutionTrace base =
         new ExecutionTrace(
@@ -287,6 +295,20 @@ public class InjectStatusService {
             agent,
             traceCreationTime);
     return ExecutionTrace.from(base, structuredOutput);
+  }
+
+  /**
+   * The targets an injector names, without the assets the launcher of the inject may not see: the
+   * trace is not scoped to them. A trace left with no target is a trace of the whole inject.
+   */
+  private List<String> withoutAssetsHiddenFromLauncher(
+      Inject inject, @Nullable List<String> identifiers) {
+    if (identifiers == null || identifiers.isEmpty()) {
+      return identifiers;
+    }
+    Set<String> hiddenAssetIds =
+        injectServiceProvider.getObject().findAssetIdsHiddenFromLauncher(inject, identifiers);
+    return identifiers.stream().filter(id -> !hiddenAssetIds.contains(id)).toList();
   }
 
   /**
