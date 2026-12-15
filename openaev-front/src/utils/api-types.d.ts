@@ -12242,6 +12242,7 @@ export interface RawPaginationImportMapper {
 
 export interface RawPaginationScenario {
   scenario_author_name?: string;
+  scenario_awaiting_approval?: boolean;
   scenario_category?: string;
   scenario_description?: string;
   /** @uniqueItems true */
@@ -12780,6 +12781,7 @@ export interface Scenario {
   scenario_all_users_number?: number;
   scenario_articles?: string[];
   scenario_autonomous?: boolean;
+  scenario_awaiting_approval?: boolean;
   scenario_category?: string;
   /** @format int64 */
   scenario_communications_number?: number;
@@ -12964,6 +12966,8 @@ export interface ScenarioOutput {
   scenario_all_users_number?: number;
   /** Whether the scenario is an autonomous (AI-driven) attack-path scenario */
   scenario_autonomous?: boolean;
+  /** Whether the scenario waits for a SOC approval: nothing starts it until a Launch */
+  scenario_awaiting_approval?: boolean;
   /** Category of the scenario */
   scenario_category?: string;
   /**

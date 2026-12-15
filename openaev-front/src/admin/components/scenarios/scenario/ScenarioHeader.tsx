@@ -100,6 +100,7 @@ import {
 import ScenarioConfiguration from './ScenarioConfiguration';
 import { useScenarioHealthchecks } from './ScenarioHealthchecksContext';
 import ScenarioPopover from './ScenarioPopover';
+import { SCENARIO_AWAITING_APPROVAL_STATUS } from './ScenarioStatus';
 import { SCENARIO_TYPE_CHAINED, SCENARIO_TYPE_TIME_BASED } from './ScenarioType';
 
 interface ScenarioHeaderProps {
@@ -756,7 +757,9 @@ const ScenarioHeader = ({
               )}
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Chip label={isScheduled ? t('Scheduled') : t('Not scheduled')} severity="low" />
+                  {scenario.scenario_awaiting_approval
+                    ? <Chip label={t(SCENARIO_AWAITING_APPROVAL_STATUS)} severity="medium" />
+                    : <Chip label={isScheduled ? t('Scheduled') : t('Not scheduled')} severity="low" />}
                 </TooltipTrigger>
                 {(scheduleLabel ?? '') && <TooltipContent>{scheduleLabel ?? ''}</TooltipContent>}
               </Tooltip>
