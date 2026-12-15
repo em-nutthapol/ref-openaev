@@ -8151,7 +8151,7 @@ export interface InjectResultOverviewOutput {
    * @format date-time
    */
   inject_recurrence_start?: string;
-  /** Remediation of the inject's action; empty without an Enterprise Edition license or while the remediation preview feature is off */
+  /** Remediation of the inject's action; empty without an Enterprise Edition license or while the MITIGATION_REMEDIATION preview feature is off */
   inject_remediation?: ThreatArsenalRemediationOutput;
   /** User who last configured this inject's recurrence */
   inject_scheduled_by_user?: UserSimple;
@@ -11752,7 +11752,7 @@ export interface PlatformSettings {
     | "BULK_SNAPSHOT_EXPORT"
     | "LOGGING_EXPECTATION"
     | "XTM_COUNTERPARTS"
-    | "REMEDIATION"
+    | "MITIGATION_REMEDIATION"
   )[];
   /** True if the Tanium Executor is enabled */
   executor_tanium_enable?: boolean;
@@ -12166,7 +12166,7 @@ export interface PublicPlatformSettings {
     | "BULK_SNAPSHOT_EXPORT"
     | "LOGGING_EXPECTATION"
     | "XTM_COUNTERPARTS"
-    | "REMEDIATION"
+    | "MITIGATION_REMEDIATION"
   )[];
   /** Map of the messages to display on the screen by their level (the level available are DEBUG, INFO, WARN, ERROR, FATAL) */
   platform_banner_by_level?: Record<string, string[]>;
@@ -15076,7 +15076,7 @@ export interface ThreatArsenalRemediationInput {
 
 export interface ThreatArsenalRemediationOutput {
   /** Who wrote it: a person, XTM One, or XTM One before the action changed */
-  threat_arsenal_remediation_author: "HUMAN" | "AI" | "AI_OUTDATED";
+  threat_arsenal_remediation_author: "HUMAN" | "AI" | "OUTDATED";
   threat_arsenal_remediation_base_criticality:
     | "VERY_HIGH"
     | "HIGH"
