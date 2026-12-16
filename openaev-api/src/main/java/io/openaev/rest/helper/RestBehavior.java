@@ -78,6 +78,9 @@ public class RestBehavior {
   /** Response header carrying the release version of a served binary. */
   public static final String VERSION_HEADER = "X-Release-Version";
 
+  /** Media type of the CSV exports. */
+  public static final String TEXT_CSV_VALUE = "text/csv";
+
   // A version the installer scripts can compare: two to four dot-separated numbers of at most nine
   // digits, which is what Windows PowerShell's [version] parses.
   private static final Pattern COMPARABLE_RELEASE_VERSION =
@@ -700,15 +703,24 @@ public class RestBehavior {
     return new ResponseEntity<>(new ErrorMessage(ex.getReason()), HttpStatus.FORBIDDEN);
   }
 
-  // Same refusal for a client that accepts plain text only (the agent install script).
+  // Same refusal, as plain text, for a client that accepts plain text or CSV only (the agent
+  // install script, the CSV exports): the JSON body above has no converter for these types.
   @ExceptionHandler(
       value = TenantScopeForbiddenException.class,
-      produces = MediaType.TEXT_PLAIN_VALUE)
+      produces = {MediaType.TEXT_PLAIN_VALUE, TEXT_CSV_VALUE})
   public ResponseEntity<String> handleTenantScopeForbiddenAsPlainText(
       TenantScopeForbiddenException ex) {
     return ResponseEntity.status(HttpStatus.FORBIDDEN)
         .contentType(MediaType.TEXT_PLAIN)
         .body(ex.getReason());
+  }
+
+  // A refusal a service decides in its own code, answered without its reason, as the refusals of
+  // the access control aspect.
+  @ExceptionHandler(AccessForbiddenException.class)
+  public ResponseEntity<ErrorMessage> handleAccessForbiddenException() {
+    return new ResponseEntity<>(
+        new ErrorMessage(HttpStatus.FORBIDDEN.getReasonPhrase()), HttpStatus.FORBIDDEN);
   }
 
   // The code the client translates: the default 403 body drops the message of a ForbiddenException.
